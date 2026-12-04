@@ -31,7 +31,21 @@ source_suffix = {
 }
 
 master_doc = "index"
-exclude_patterns = ["_build", "Thumbs.db", ".DS_Store", "design/**"]
+# Keep project records in Git without treating them as product documentation.
+exclude_patterns = [
+    "_build",
+    "Thumbs.db",
+    ".DS_Store",
+    "design/**",
+    "api/experimental.md",
+    "guides/releases.md",
+    "guides/ui-*.md",
+    "guides/screen-capture.md",
+    "guides/protected-code.md",
+    "guides/privacy.md",
+    "guides/security-static-analysis.md",
+    "guides/utilities.md",
+]
 
 html_theme = "sphinx_rtd_theme"
 html_title = f"Cereja {release}"
