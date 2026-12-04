@@ -1,6 +1,6 @@
 # API Reference
 
-This section documents the public Cereja modules. Prefer the user guide for task-oriented examples and use this reference
+This reference covers released Cereja modules. Prefer the user guide for task-oriented examples and use this reference
 when you need class, function, and module details.
 
 ```{toctree}
@@ -21,5 +21,4 @@ scraping
 system
 utils
 wcag
-experimental
 ```
