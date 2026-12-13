@@ -5,6 +5,7 @@ import time
 
 from cereja._version import __version__
 from cereja.ui.buffer import CellBuffer, Rect, Style
+from cereja.ui.collections import Row, SelectableList
 from cereja.ui.editing import TextInput, copy_action
 from cereja.ui.events import (KeyEvent, PasteEvent, ResizeEvent, TimerEvent, EOFEvent,
                               QuitEvent, InputErrorEvent, ProgressEvent)
@@ -23,6 +24,7 @@ from .system import DEFAULT_SECTIONS, validate_sections, parse_sections, failure
 
 
 HELP = ('Cereja TUI keyboard\n\n'
+        'Home: Up/Down selects a task; Enter opens its form.\n'
         '/ discovers registered commands. Enter/Tab inserts a suggestion; a later Enter submits.\n'
         'Paste is literal text, including newlines. q remains text.\n'
         'Tab/Shift+Tab: composer, block, content, Copy, Latest, Help, Exit.\n'
@@ -133,14 +135,18 @@ class TUI:
             FormField('depth', 'Depth (0..8)', '3', required=True,
                       validator=lambda value: None if value.isascii() and value.isdecimal() and 0 <= int(value) <= 8 else 'Use 0..8'),
         ), primary='Run', max_input_bytes=1024)
+        self._task_forms = dict(self.workflow_forms, system=self.system_form, tree=self.tree_form)
+        home = sorted((c for c in COMMANDS if c.home is not None and c.availability == 'Available UI'),
+                      key=lambda c: c.home[0])
+        self._home_tasks = SelectableList('home-tasks', (Row(c.name, (c.home[1],)) for c in home))
         self.results.append('/home', self.home())
         self._sync_focus()
-        self.focus.focus('find-large-files')
+        self.focus.focus('home-tasks')
 
     def home(self):
         return (f'Cereja TUI {__version__}\n\n'
-                'Choose Find large files on Home and press Enter. No command is needed.\n'
-                'Other capabilities: type /. Select a suggestion, then submit explicitly.\n'
+                'Use the arrow keys to choose a task on Home. Enter opens its form.\n'
+                'Type / to discover commands. Select a suggestion, then submit explicitly.\n'
                 'Use /examples for bounded synthetic demonstrations; /tools for the catalogue.\n'
                 'System, Tree, Large files, Context, Archives and Download: explicit forms and bounded operations.\n'
                 'Opening Home does not collect hardware, filesystem or network data.\n'
@@ -165,13 +171,20 @@ class TUI:
         available = self.results.current is not None
         home = available and self.results.current.command == '/home'
         self.focus.update(FocusScope('ledger', (
-            FocusTarget('find-large-files', enabled=home), FocusTarget('composer'), FocusTarget('block', enabled=available),
+            FocusTarget('home-tasks', enabled=home), FocusTarget('composer'), FocusTarget('block', enabled=available),
             FocusTarget('content', enabled=available), FocusTarget('copy', enabled=available),
             FocusTarget('latest', enabled=bool(self.results.blocks) and not self.results.follow_latest),
             FocusTarget('help'), FocusTarget('exit'))))
 
     def _help(self, text=HELP, title='Help'):
         self.overlays.open(HelpOverlay('ledger-help', title, text))
+
+    def _open_task_form(self, name):
+        self.notice = ''
+        if BY_NAME[name].availability == 'Unavailable UI':
+            self._help('System unavailable: collector supports Windows, Linux and macOS only.', '/system')
+        else:
+            self.overlays.open(self._task_forms[name])
 
     def submit(self):
         try:
@@ -186,15 +199,8 @@ class TUI:
             self._help(capability.description(), '/' + name + ': Planned UI')
         elif name == 'help':
             self._help(BY_NAME[args[0]].description() if args else HELP)
-        elif name == 'system':
-            if sys.platform != 'win32' and not sys.platform.startswith('linux') and sys.platform != 'darwin':
-                self._help('System unavailable: collector supports Windows, Linux and macOS only.', '/system')
-            else:
-                self.overlays.open(self.system_form)
-        elif name in self.workflow_forms:
-            self.overlays.open(self.workflow_forms[name])
-        elif name == 'tree':
-            self.overlays.open(self.tree_form)
+        elif name in self._task_forms:
+            self._open_task_form(name)
         elif name == 'examples':
             if args:
                 self._example(args[0], 20)
@@ -205,9 +211,12 @@ class TUI:
                 'Capability catalogue (references do not execute)\n\n' +
                 '\n\n'.join(c.description() for c in COMMANDS + REFERENCES))
             self.results.append('/' + name, text)
+            if name == 'home':
+                # This is explicit navigation, not a background result arriving.
+                self.results.latest()
         self._sync_focus()
         if name == 'home':
-            self.focus.focus('find-large-files')
+            self.focus.focus('home-tasks')
 
     def _system(self, value):
         try:
@@ -598,7 +607,7 @@ class TUI:
         if isinstance(event, ResizeEvent):
             self.render()
             return
-        if (self.overlays.top is None and self.focus.focused == 'find-large-files'
+        if (self.overlays.top is None and self.focus.focused == 'home-tasks'
                 and (isinstance(event, PasteEvent) or isinstance(event, KeyEvent) and event.text)):
             # Typing remains literal command editing, never a task shortcut.
             self.focus.focus('composer')
@@ -720,15 +729,18 @@ class TUI:
                 self._help(action.content.text, 'Tree path')
             if action.kind != 'unhandled':
                 return
+        if focused == 'home-tasks' and not event.modifiers:
+            action = self._home_tasks.handle(event)
+            if action.kind == 'inspect':
+                self._open_task_form(action.identity)
+            if action.kind != 'unhandled':
+                return
         if event.key == 'c' and event.modifiers == {'ctrl'}:
             self._action(copy_action(block.selection if block and focused == 'content' else None))
         elif event.key == 'a' and event.modifiers == {'ctrl'} and focused == 'content':
             self.results.select_text()
         elif not event.modifiers and event.key == 'enter':
-            if focused == 'find-large-files':
-                self.notice = ''
-                self.overlays.open(self.workflow_forms['large-files'])
-            elif focused == 'help':
+            if focused == 'help':
                 self._help()
             elif focused == 'exit':
                 self._exit()
@@ -764,12 +776,11 @@ class TUI:
             return '0 results'
         if block.command == '/home' and block.selection is None:
             frame.draw_text(body.x, body.y, 'Choose a task', clip=body, style=Style(bold=True))
-            focused = self.focus.focused == 'find-large-files'
-            frame.draw_text(body.x, body.y + 1, ('> ' if focused else '  ') + '[Find large files]',
-                            clip=body, style=Style(reverse=focused, bold=True))
-            frame.draw_text(body.x, body.y + 2, 'Find the biggest files in a folder.', clip=body)
-            frame.draw_text(body.x, body.y + 3, 'Other tasks: type / for commands.', clip=body)
-            return 'Enter: start | No automatic scan'
+            # The application pager already owns the footer. Clip the
+            # collection status row without sacrificing a visible task row.
+            tasks = Rect(body.x, body.y + 1, body.width, body.height)
+            self._home_tasks.paint(frame, tasks, clip=body, focused=self.focus.focused == 'home-tasks')
+            return 'Up/Down choose | Enter open'
         index = self.results.blocks.index(block)
         browser = self._file_browser(block)
         file_list = browser is not None and block.selection is None
@@ -867,7 +878,7 @@ class TUI:
                                          isinstance(self.overlays.top, Suggestions))
         cursor = input_view.cursor
         focused = self.focus.focused
-        if focused == 'find-large-files' and self.overlays.top is None:
+        if focused == 'home-tasks' and self.overlays.top is None:
             command_row = Rect(2, height - 3, width - 4, 1)
             frame.clear(clip=command_row)
             frame.draw_text(2, height - 3, '/ commands | F1 help | Ctrl+C exit', clip=command_row)
@@ -885,7 +896,7 @@ class TUI:
             hints = 'Tab choose | Enter | F1 help'
         else:
             hints = {
-                'find-large-files': 'Enter start | Tab commands | F1 help',
+                'home-tasks': 'Tab command bar | F1 help',
                 'composer': 'Tab inspect | F1 help | ^C exit',
                 'block': 'Left/Right results | Enter inspect',
                 'content': 'Tab next | F1 help | Esc command',

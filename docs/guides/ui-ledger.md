@@ -40,7 +40,7 @@ uses the existing terminal session's capability detection and restoration.
 
 | Registered command | Current behavior |
 | --- | --- |
-| `/home` | Show the task entry for Find large files and command discovery. No automatic collection. |
+| `/home` | Show available application tasks. Opening a task does not start an operation. |
 | `/system` | Open the section form. Only explicit Run/Refresh starts basic, non-sensitive collection. |
 | `/tree` | Explicit root/depth form, bounded child loads, keyboard expand/collapse and path inspection. |
 | `/large-files` | Explicit root and all API limits; metadata-only size ranking in a worker, with incomplete/truncated results identified. |
@@ -60,10 +60,11 @@ passthrough. Invalid input remains in the composer, with a non-echoing error.
 identify existing entrypoints. `Reference` entries never promise a future UI.
 Static catalogue discovery imports no service, starts no worker and does no I/O.
 
-Home initially focuses **Find large files**. Enter opens that task without scanning;
-Back returns to Home. Typing or pasting from Home moves into ordinary command
-editing, with the same literal-paste protections. `/` remains the shortcut for all
-registered commands.
+Home initially selects **Find large files**. Use Up/Down to choose a task and Enter
+to open its form. Escape or Back from the form returns to the same task. Opening
+a form does not collect data, start a transfer, or change files. Typing or pasting
+from Home still moves into the command bar with the same literal-paste protections.
+`/` remains the shortcut for all registered commands.
 
 Typing `/` opens prefix suggestions with each command's purpose and availability.
 Enter/Tab inserts and closes discovery.

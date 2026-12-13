@@ -29,17 +29,58 @@ class JourneyTests(unittest.TestCase):
         for size in ((40, 12), (80, 24)):
             self.size = size
             self.assertIn('Find large files', self.text())
-        self.assertEqual(self.app.focus.focused, 'find-large-files')
+        self.assertEqual(self.app.focus.focused, 'home-tasks')
         with patch('os.scandir', side_effect=AssertionError('opening a task must not scan')):
             self.app.handle(KeyEvent('enter'))
             self.assertIs(self.app.overlays.top, self.app.workflow_forms['large-files'])
             self.assertEqual(self.app.focus.focused, 'root')
             self.assertFalse(self.app.bridge.active)
             self.app.handle(KeyEvent('escape'))
-        self.assertEqual(self.app.focus.focused, 'find-large-files')
+        self.assertEqual(self.app.focus.focused, 'home-tasks')
+
+    def test_home_opens_tree_with_arrows_and_restores_the_same_task(self):
+        with patch('os.scandir', side_effect=AssertionError('opening a task must not scan')):
+            for size in ((40, 12), (80, 24)):
+                with self.subTest(size=size):
+                    self.size = size
+                    self.app.handle(KeyEvent('home'))
+                    self.assertIn('Find large files', self.text())
+                    self.app.handle(KeyEvent('enter'))
+                    self.assertIs(self.app.overlays.top, self.app.workflow_forms['large-files'])
+                    self.app.handle(KeyEvent('escape'))
+                    self.app.handle(KeyEvent('down'))
+                    self.assertIn('Browse directory tree', self.text())
+                    self.app.handle(KeyEvent('enter'))
+                    self.assertIs(self.app.overlays.top, self.app.tree_form)
+                    self.assertFalse(self.app.bridge.active)
+                    self.app.handle(KeyEvent('escape'))
+                    self.app.handle(KeyEvent('enter'))
+                    self.assertIs(self.app.overlays.top, self.app.tree_form)
+                    self.assertEqual(self.app.composer.text, '')
+                    self.app.handle(KeyEvent('escape'))
+
+    def test_home_last_task_scrolls_into_view_on_compact_terminal(self):
+        self.size = (40, 12)
+        self.app.handle(KeyEvent('end'))
+        self.assertIn('Downloads', self.text())
+        self.assertNotIn('Find large files', self.text())
+        self.app.handle(KeyEvent('enter'))
+        self.assertIs(self.app.overlays.top, self.app.workflow_forms['download'])
+        self.assertFalse(self.app.bridge.active)
+
+    def test_home_command_reopens_task_list_from_a_prior_result(self):
+        prior = self.app.results.append('/diagnostics', 'Retained diagnostics')
+        self.app.results.append('/tools', 'Newer catalogue')
+        self.app.results.select(prior.identity)
+        self.app.focus.focus('composer')
+        self.app.composer.insert('/home')
+        self.app.handle(KeyEvent('enter'))
+        self.assertIn('Choose a task', self.text())
+        self.app.handle(KeyEvent('enter'))
+        self.assertIs(self.app.overlays.top, self.app.workflow_forms['large-files'])
 
     def test_typing_and_paste_from_home_use_the_existing_composer(self):
-        self.assertEqual(self.app.focus.focused, 'find-large-files')
+        self.assertEqual(self.app.focus.focused, 'home-tasks')
         self.app.handle(PasteEvent('/large-files\n/home'))
         self.assertEqual(self.app.focus.focused, 'composer')
         self.assertEqual(self.app.composer.text, '/large-files\n/home')
