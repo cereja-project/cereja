@@ -130,9 +130,9 @@ class TUI:
                       help='system,os,cpu,memory,gpu,motherboard,bios. Explicit Run/Refresh only. '
                            'No Cancel, polling or global deadline. Missing fields are Unavailable.'),
         ), primary='Run/Refresh', max_input_bytes=128)
-        self.tree_form = ParameterForm('tree-form', 'Tree: explicit root, read only', (
-            FormField('root', 'Root directory', '', required=True, validator=_path_error),
-            FormField('depth', 'Depth (0..8)', '3', required=True,
+        self.tree_form = ParameterForm('tree-form', 'Browse directory tree (read-only)', (
+            FormField('root', 'Folder to inspect', '', required=True, validator=_path_error),
+            FormField('depth', 'Maximum depth (0..8)', '3', required=True,
                       validator=lambda value: None if value.isascii() and value.isdecimal() and 0 <= int(value) <= 8 else 'Use 0..8'),
         ), primary='Run', max_input_bytes=1024)
         self._task_forms = dict(self.workflow_forms, system=self.system_form, tree=self.tree_form)
@@ -937,7 +937,17 @@ class TUI:
             if isinstance(self.overlays.top, FileMenu):
                 self.overlays.top.reveal(max(0, body.height - 2))
             shelf = isinstance(self.overlays.top, Suggestions)
-            if self.overlays.top is self.workflow_forms['large-files']:
+            tree_form_open = self.overlays.top is self.tree_form
+            if tree_form_open:
+                # The form owns the dock: reclaim the background pager and
+                # composer rows while keeping the last line for keyboard/status.
+                form_area = Rect(body.x, body.y, body.width, status_rect.y - body.y)
+                view = self.overlays.paint(frame, form_area, status_rect, height=form_area.height)
+                if not self.bridge.active and not self.notice:
+                    frame.clear(clip=status_rect)
+                    frame.draw_text(status_rect.x, status_rect.y, f'Enter {action} | Tab next | Esc Back',
+                                    clip=status_rect)
+            elif self.overlays.top is self.workflow_forms['large-files']:
                 view = self.overlays.top.paint(frame, body, dock, self.focus.focused)
             else:
                 view = self.overlays.paint(frame, body, dock, current_target=self._workflow_target(),
@@ -951,16 +961,18 @@ class TUI:
             from .paths import PathForm
             if isinstance(self.overlays.top, PathForm) and self.overlays.top.paint_completions(frame, body):
                 cursor = Cursor()
-            frame.clear(clip=Rect(2, height - 5, width - 4, 1))
-            if self.overlays.top is self.workflow_forms['large-files']:
-                form = self.overlays.top
-                progress = ('Advanced limits | Search when ready' if form.advanced else
-                            'Step 1/2: Folder' if focused == 'root' else
-                            'Step 2/2: Minimum size' if focused == 'min_size_bytes' else
-                            'Ready to search | Advanced' + ('*' if form.customized else ''))
-            else:
-                progress = f'Overlay {view.viewport.offset[1] + 1}/{max(1, view.viewport.content_height)}'
-            frame.draw_text(2, height - 5, progress, clip=Rect(2, height - 5, width - 4, 1))
+            if not tree_form_open:
+                progress_row = Rect(2, height - 5, width - 4, 1)
+                frame.clear(clip=progress_row)
+                if self.overlays.top is self.workflow_forms['large-files']:
+                    form = self.overlays.top
+                    progress = ('Advanced limits | Search when ready' if form.advanced else
+                                'Step 1/2: Folder' if focused == 'root' else
+                                'Step 2/2: Minimum size' if focused == 'min_size_bytes' else
+                                'Ready to search | Advanced' + ('*' if form.customized else ''))
+                else:
+                    progress = f'Overlay {view.viewport.offset[1] + 1}/{max(1, view.viewport.content_height)}'
+                frame.draw_text(progress_row.x, progress_row.y, progress, clip=progress_row)
         if self.exit_open:
             frame.clear(clip=body)
             frame.draw_text(body.x, body.y, 'Exit: operation owns the slot', clip=body)

@@ -456,7 +456,9 @@ acceptance remains pending. Publication and exact-revision CI are tracked in #31
 ## Tree, Context, Archives and Download
 
 Tree uses the [structured repository API](repository-traversal.md), independent
-of terminal widgets. Root and depth (0..8) are explicit. Discovery does not scan.
+of terminal widgets. Pick a folder and a maximum depth (0..8); both are shown
+when the form opens. Use Tab to move between fields and the actions in the
+footer. Opening the form does not scan.
 The worker returns at most 48,000 JSON bytes; one UI-owned TreeView retains at
 most 64 nodes and 48,000 logical payload bytes. Each load examines at most 2,048
 entries with a 256-entry per-directory cap. Loading a nested node revalidates

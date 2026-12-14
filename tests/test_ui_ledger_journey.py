@@ -59,6 +59,38 @@ class JourneyTests(unittest.TestCase):
                     self.assertEqual(self.app.composer.text, '')
                     self.app.handle(KeyEvent('escape'))
 
+    def test_tree_form_shows_both_fields_and_docks_actions_without_overlay_counter(self):
+        self.app.handle(KeyEvent('down'))
+        self.app.handle(KeyEvent('enter'))
+        for size in ((40, 12), (80, 24)):
+            with self.subTest(size=size):
+                self.size = size
+                screen = self.text()
+                rows = screen.splitlines()
+                self.assertIn('Browse directory tree (read-only)', screen)
+                self.assertIn('Folder to inspect', screen)
+                depth_row = next((i for i, row in enumerate(rows) if 'Maximum depth (0..8)' in row), None)
+                self.assertIsNotNone(depth_row)
+                self.assertEqual(rows[depth_row + 1].strip(), '3')
+                self.assertIn('[Run] [Back] [Help]', rows[-2])
+                self.assertNotIn('Overlay', screen)
+                self.assertFalse(self.app.bridge.active)
+        self.app.handle(KeyEvent('tab'))
+        self.assertEqual(self.app.focus.focused, 'depth')
+        self.app.handle(KeyEvent('tab'))
+        self.assertIn('>[Run]', self.text().splitlines()[-2])
+        self.app.handle(KeyEvent('enter'))
+        self.assertIn('Required', self.text())
+        self.assertEqual(self.app.focus.focused, 'root')
+        self.assertFalse(self.app.bridge.active)
+        self.app.handle(KeyEvent('f1'))
+        self.assertIn('Context help', self.text())
+        self.app.handle(KeyEvent('escape'))
+        self.assertIs(self.app.overlays.top, self.app.tree_form)
+        self.assertEqual(self.app.focus.focused, 'root')
+        self.app.handle(KeyEvent('escape'))
+        self.assertEqual(self.app.focus.focused, 'home-tasks')
+
     def test_home_last_task_scrolls_into_view_on_compact_terminal(self):
         self.size = (40, 12)
         self.app.handle(KeyEvent('end'))
