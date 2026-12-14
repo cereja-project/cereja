@@ -34,6 +34,7 @@ HELP = ('Cereja TUI keyboard\n\n'
         'Ctrl+C copies an active text selection in its owning surface; otherwise requests exit.\n'
         'F1 opens help. Escape closes the top overlay or returns to the composer.\n'
         'Forms: Tab visits fields and actions. Enter validates.\n'
+        'Tree: Ctrl+Space or F2 suggests folders. Arrows choose; Enter confirms. Run starts work.\n'
         'Large files: Enter in Folder continues to size; Search starts work. Advanced keeps limits.\n'
         'Only one operation runs. Navigation and help remain available.\n'
         'Exit during work defaults to Stay; Wait then exit is reversible.\n'
@@ -130,11 +131,14 @@ class TUI:
                       help='system,os,cpu,memory,gpu,motherboard,bios. Explicit Run/Refresh only. '
                            'No Cancel, polling or global deadline. Missing fields are Unavailable.'),
         ), primary='Run/Refresh', max_input_bytes=128)
-        self.tree_form = ParameterForm('tree-form', 'Browse directory tree (read-only)', (
-            FormField('root', 'Folder to inspect', '', required=True, validator=_path_error),
+        from .paths import TreeForm
+        self.tree_form = TreeForm('tree-form', 'Browse directory tree (read-only)', (
+            FormField('root', 'Folder path (e.g. .)', '', required=True, validator=_path_error,
+                      help='Type a path (. is the current folder). Ctrl+Space or F2 lists folders.'),
             FormField('depth', 'Maximum depth (0..8)', '3', required=True,
                       validator=lambda value: None if value.isascii() and value.isdecimal() and 0 <= int(value) <= 8 else 'Use 0..8'),
         ), primary='Run', max_input_bytes=1024)
+        self.tree_form.bind(self.loop)
         self._task_forms = dict(self.workflow_forms, system=self.system_form, tree=self.tree_form)
         home = sorted((c for c in COMMANDS if c.home is not None and c.availability == 'Available UI'),
                       key=lambda c: c.home[0])
@@ -579,11 +583,11 @@ class TUI:
         if isinstance(event, (EOFEvent, QuitEvent)):
             self.activity.close()
             self.bridge.close()
-            for form in (self.workflow_forms['large-files'], self._file_form):
+            for form in (self.workflow_forms['large-files'], self.tree_form, self._file_form):
                 if form is not None:
                     form.close()
             return
-        for form in (self.workflow_forms['large-files'], self._file_form):
+        for form in (self.workflow_forms['large-files'], self.tree_form, self._file_form):
             if form is not None and form.consume(event):
                 self.render()
                 return
@@ -632,7 +636,8 @@ class TUI:
             if action.kind == 'file-action':
                 self.overlays.close()
                 self._choose_file_action(dict(action.values)['action'], overlay.record)
-            if action.kind == 'focus-field' and overlay is self.workflow_forms['large-files']:
+            if action.kind == 'focus-field' and (overlay is self.tree_form or
+                                                overlay is self.workflow_forms['large-files']):
                 self.focus.focus(dict(action.values)['field'])
             if action.kind == 'submit' and isinstance(overlay, ParameterForm):
                 # A validated form starts a new attempt, like composer submit.
@@ -945,8 +950,15 @@ class TUI:
                 view = self.overlays.paint(frame, form_area, status_rect, height=form_area.height)
                 if not self.bridge.active and not self.notice:
                     frame.clear(clip=status_rect)
-                    frame.draw_text(status_rect.x, status_rect.y, f'Enter {action} | Tab next | Esc Back',
-                                    clip=status_rect)
+                    if self.tree_form.completing:
+                        tree_hint = 'Enter use | Esc close suggestions'
+                    elif focused == 'root':
+                        tree_hint = 'Ctrl+Space/F2 folders | Enter next'
+                    elif focused == 'depth':
+                        tree_hint = 'Enter next | Up folder | Esc Back'
+                    else:
+                        tree_hint = f'Left/Right choose | Enter {action}'
+                    frame.draw_text(status_rect.x, status_rect.y, tree_hint, clip=status_rect)
             elif self.overlays.top is self.workflow_forms['large-files']:
                 view = self.overlays.top.paint(frame, body, dock, self.focus.focused)
             else:
@@ -1001,7 +1013,7 @@ class TUI:
             self.closed = True
             self.activity.close()
             self.bridge.close()
-            for form in (self.workflow_forms['large-files'], self._file_form):
+            for form in (self.workflow_forms['large-files'], self.tree_form, self._file_form):
                 if form is not None:
                     form.close()
             self.loop.close()

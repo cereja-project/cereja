@@ -457,8 +457,12 @@ acceptance remains pending. Publication and exact-revision CI are tracked in #31
 
 Tree uses the [structured repository API](repository-traversal.md), independent
 of terminal widgets. Pick a folder and a maximum depth (0..8); both are shown
-when the form opens. Use Tab to move between fields and the actions in the
-footer. Opening the form does not scan.
+when the form opens. Type a folder path or press Ctrl+Space (F2 also works)
+to list matching folders. Use Up/Down to highlight a folder, Enter to insert
+it and Esc to close the list without changing the path. Outside the list,
+Enter advances from the folder to the depth and then to Run. Up/Down moves
+between fields and the footer, where Left/Right selects an action.
+Only activating Run starts the tree scan; opening the form does not read folders.
 The worker returns at most 48,000 JSON bytes; one UI-owned TreeView retains at
 most 64 nodes and 48,000 logical payload bytes. Each load examines at most 2,048
 entries with a 256-entry per-directory cap. Loading a nested node revalidates

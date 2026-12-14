@@ -1,5 +1,6 @@
 """Task-first large-file journey, including keyboard and compact layout contracts."""
 import unittest
+import os
 import tempfile
 import time
 from pathlib import Path
@@ -68,7 +69,7 @@ class JourneyTests(unittest.TestCase):
                 screen = self.text()
                 rows = screen.splitlines()
                 self.assertIn('Browse directory tree (read-only)', screen)
-                self.assertIn('Folder to inspect', screen)
+                self.assertIn('Folder path', screen)
                 depth_row = next((i for i, row in enumerate(rows) if 'Maximum depth (0..8)' in row), None)
                 self.assertIsNotNone(depth_row)
                 self.assertEqual(rows[depth_row + 1].strip(), '3')
@@ -90,6 +91,59 @@ class JourneyTests(unittest.TestCase):
         self.assertEqual(self.app.focus.focused, 'root')
         self.app.handle(KeyEvent('escape'))
         self.assertEqual(self.app.focus.focused, 'home-tasks')
+
+    def test_tree_completion_uses_arrows_then_enter_before_explicit_run(self):
+        self.size = (40, 12)
+        for name in ('Arvore alpha', 'Arvore beta'):
+            (self.root / name).mkdir()
+        (self.root / 'Arvore file').touch()
+        self.app.handle(KeyEvent('down'))
+        self.app.handle(KeyEvent('enter'))
+        self.app.handle(PasteEvent(str(self.root / 'Arvore')))
+        self.app.handle(KeyEvent('space', modifiers={'ctrl'}))
+        form = self.app.tree_form
+        deadline = time.monotonic() + 2
+        while not form.completions and time.monotonic() < deadline:
+            self.app.loop.turn(block=False)
+            time.sleep(.005)
+        self.assertEqual(len(form.completions), 2)
+        self.assertIn('Arvore alpha', self.text())
+        self.app.handle(KeyEvent('down'))
+        self.app.handle(KeyEvent('enter', repeat=2))
+        selected = str(self.root / 'Arvore beta') + os.sep
+        self.assertEqual(form.input('root').text, selected)
+        self.assertEqual(self.app.focus.focused, 'root')
+        self.assertFalse(self.app.bridge.active)
+        self.app.handle(KeyEvent('enter'))
+        self.assertEqual(self.app.focus.focused, 'depth')
+        self.app.handle(KeyEvent('enter'))
+        self.assertEqual(self.app.focus.focused, '@primary')
+        self.app.handle(KeyEvent('right'))
+        self.assertEqual(self.app.focus.focused, '@back')
+        self.app.handle(KeyEvent('left'))
+        self.assertEqual(self.app.focus.focused, '@primary')
+        with patch.object(self.app, '_tree') as run:
+            self.app.handle(KeyEvent('enter'))
+            run.assert_called_once_with(selected, 3)
+
+    def test_tree_escape_closes_suggestions_without_backing_out(self):
+        self.app.handle(KeyEvent('down'))
+        self.app.handle(KeyEvent('enter'))
+        with patch('cereja.tui.paths.directory_completions', return_value=(('example',), '')):
+            self.app.handle(KeyEvent('f2'))
+            form = self.app.tree_form
+            deadline = time.monotonic() + 2
+            while not form.completions and time.monotonic() < deadline:
+                self.app.loop.turn(block=False)
+                time.sleep(.005)
+            self.assertEqual(form.completions, ('example',))
+        self.assertEqual(form.input('root').text, '')
+        self.app.handle(KeyEvent('escape'))
+        self.assertIs(self.app.overlays.top, form)
+        self.assertFalse(form.completing)
+        self.app.handle(KeyEvent('enter'))
+        self.assertIn('Required', self.text())
+        self.assertFalse(self.app.bridge.active)
 
     def test_home_last_task_scrolls_into_view_on_compact_terminal(self):
         self.size = (40, 12)

@@ -59,6 +59,11 @@ class PathForm(ParameterForm):
     stop those calls. The existing OperationBridge owns worker exit and delivery.
     """
 
+    _completion_keys = (('tab', frozenset()),)
+    _accept_keys = ('enter', 'tab')
+    _auto_insert = True
+    _completion_title = 'Directories | Up/Down choose | Enter/Tab use | Esc back'
+
     def __init__(self, *args, path_fields=('root',), **kwargs):
         super().__init__(*args, **kwargs)
         self.path_fields = frozenset(path_fields)
@@ -127,7 +132,7 @@ class PathForm(ParameterForm):
         self.completion_message = message
         self.completion_index = 0
         # A partial listing cannot establish that this is the only candidate.
-        if len(paths) == 1 and not message:
+        if self._auto_insert and len(paths) == 1 and not message:
             self._insert(paths[0])
         return handled
 
@@ -146,7 +151,7 @@ class PathForm(ParameterForm):
             if not event.modifiers and key in ('up', 'down') and self.completions:
                 self.completion_index = (self.completion_index + (-1 if key == 'up' else 1)) % len(self.completions)
                 return OverlayAction('changed')
-            if not event.modifiers and key in ('enter', 'tab'):
+            if not event.modifiers and key in self._accept_keys:
                 if self.completions:
                     return self._insert(self.completions[self.completion_index])
                 if self._completion_pending:
@@ -156,11 +161,12 @@ class PathForm(ParameterForm):
                 return None if key == 'tab' else OverlayAction('changed')
             self._dismiss()
             return None
-        if event.modifiers or key != 'tab' or focused not in self.path_fields:
+        if (key, event.modifiers) not in self._completion_keys or focused not in self.path_fields:
             return None
         editor = self.input(focused)
-        if (not editor.text or editor.caret != len(editor.text) or editor.selection is not None
-                or self._completion_applied == (focused, editor.content.revision)):
+        if (editor.caret != len(editor.text) or editor.selection is not None
+                or self._auto_insert and (not editor.text or
+                                          self._completion_applied == (focused, editor.content.revision))):
             self._completion_applied = None
             return None
         bridge = self._completion_bridge
@@ -184,6 +190,9 @@ class PathForm(ParameterForm):
             self.completion_message = 'Directory suggestions unavailable. Escape closes.'
         return OverlayAction('changed')
 
+    def _completion_label(self, path):
+        return json.dumps(path, ensure_ascii=True)
+
     def paint_completions(self, frame, bounds):
         if not self._completion_open:
             return False
@@ -191,14 +200,49 @@ class PathForm(ParameterForm):
         if not bounds.width or not bounds.height:
             return True
         frame.clear(clip=bounds)
-        frame.draw_text(bounds.x, bounds.y, 'Directories | Up/Down choose | Enter/Tab use | Esc back', clip=bounds)
+        frame.draw_text(bounds.x, bounds.y, self._completion_title, clip=bounds)
         room = max(0, bounds.height - 2)
         start = max(0, self.completion_index - room + 1)
         for index, path in enumerate(self.completions[start:start + room], start):
             frame.draw_text(bounds.x, bounds.y + 1 + index - start,
-                            ('> ' if index == self.completion_index else '  ') + json.dumps(path, ensure_ascii=True),
+                            ('> ' if index == self.completion_index else '  ') + self._completion_label(path),
                             style=Style(reverse=index == self.completion_index), clip=bounds)
         footer = self.completion_message or f'{self.completion_index + 1}/{len(self.completions)} directories'
         if bounds.height > 1:
             frame.draw_text(bounds.x, bounds.y + bounds.height - 1, footer, clip=bounds)
         return True
+
+
+class TreeForm(PathForm):
+    """Explicit folder picker and keyboard-first navigation for the tree task."""
+
+    _completion_keys = (('space', frozenset({'ctrl'})), ('f2', frozenset()))
+    _accept_keys = ('enter',)
+    _auto_insert = False
+    _completion_title = 'Folders | Up/Down choose'
+
+    def _completion_label(self, path):
+        return os.path.basename(os.path.normpath(path)) + os.sep
+
+    def handle(self, event, focused):
+        fields = ('root', 'depth')
+        actions = ('@primary', '@back', '@help')
+        target = None
+        if isinstance(event, KeyEvent) and not event.modifiers:
+            if event.key == 'enter' and focused in fields:
+                validation = self.validate()
+                if validation.kind == 'rejected':
+                    return validation
+                target = 'depth' if focused == 'root' else '@primary'
+            elif event.key in ('up', 'down'):
+                if focused in fields:
+                    target = 'root' if event.key == 'up' else (
+                        'depth' if focused == 'root' else '@primary')
+                elif focused in actions and event.key == 'up':
+                    target = 'depth'
+            elif focused in actions and event.key in ('left', 'right'):
+                step = -1 if event.key == 'left' else 1
+                target = actions[(actions.index(focused) + step) % len(actions)]
+        if target is not None:
+            return OverlayAction('focus-field', values=(('field', target),))
+        return super().handle(event, focused)
