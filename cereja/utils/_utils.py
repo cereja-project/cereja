@@ -679,15 +679,11 @@ def string_to_literal(val: Union[str, bytes]):
 
 def module_references(instance: types.ModuleType,
                       **kwargs) -> dict:
-    """
-    dict of all functions and classes defined in the module.
-    To also list the variables it is necessary to define explicitly with the special variable on your module
-    _include
-    **kwargs:
-    _include -> to includes any definition and variables
-    _exclude -> to exclude any definition
-    :param instance:
-    :return: List[str]
+    """Return a mapping of public names defined in the module.
+
+    By default, the mapping includes callables defined in the module. Use
+    ``_include`` to opt in to additional names and ``_exclude`` to omit callables.
+    Set these lists on the module or pass them as keyword arguments.
     """
     if not isinstance(instance, types.ModuleType):
         raise TypeError("You need to submit a module instance.")

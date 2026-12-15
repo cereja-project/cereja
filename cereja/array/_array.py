@@ -571,9 +571,6 @@ class Matrix:
         values: Sequence of values to initialize the matrix. Can be a
                 nested list, tuple, or any iterable sequence.
 
-    Attributes:
-        shape: Tuple representing the matrix dimensions.
-
     Examples:
         >>> m = Matrix([[1, 2], [3, 4]])
         >>> m.shape

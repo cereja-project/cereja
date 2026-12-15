@@ -27,10 +27,9 @@ bytes and timeouts are in seconds.
 ```python
 from cereja.http import get
 
-response = get("https://api.example.com/users", params={"page": 1}, timeout=10)
+response = get("https://example.com", timeout=10)
 response.raise_for_status()
-users = response.json()
-print(users)
+print(response.status_code)
 ```
 
 Module-level helpers create and close a client for each call. They accept request

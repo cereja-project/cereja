@@ -80,7 +80,7 @@ jobs:
     - name: Verify installed imports and entrypoints
       run: python tools/verify_distribution.py
     - name: Build documentation
-      run: python -m sphinx -b html -q docs _build/docs
+      run: python -m sphinx -W --keep-going -b html -q docs _build/docs
     - name: Verify documented public exports
       run: |
         python - <<'PY'

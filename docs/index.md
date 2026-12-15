@@ -1,67 +1,52 @@
-# Cereja
+# Cereja documentation
 
-Cereja is a Python utility package for developers who want reusable helpers for files, paths, progress display,
-compression, hashing, text processing, data preparation, arrays, dates, HTTP, and small system tasks.
+Cereja is a collection of Python utilities for files, HTTP, and local automation. It runs on Python 3.11 or newer with no runtime dependencies.
 
-The package is distributed on PyPI as `cereja` and supports Python 3.11 and newer.
-
-```bash
+```sh
 python -m pip install cereja
 ```
 
-```python
-import cereja as cj
+Start with [your first file and command](getting-started.md), or go straight to the task you need:
 
-path = cj.Path(".")
-print(path.list_files())
+| If you want to… | Read |
+| --- | --- |
+| Read and write local files | [Files and paths](guides/files-and-paths.md) |
+| Find large files without reading them | [Find large files](guides/file-sizes.md) |
+| Make a request or download a file | [HTTP and downloads](guides/http.md) |
+| Compress or extract an archive | [Compression and encryption](guides/compression-and-encryption.md) |
+| Look up a command or Python symbol | [Command line](cli.md) or [API reference](api/index.md) |
+
+```{toctree}
+:maxdepth: 1
+:caption: Get started
+
+getting-started
 ```
 
 ```{toctree}
-:maxdepth: 2
-:caption: User Guide
+:maxdepth: 1
+:caption: Guides
 
-getting-started
-guides/imports
-guides/releases
-guides/http
-guides/system-info
-guides/screen-capture
-cli
 guides/files-and-paths
 guides/file-sizes
+guides/http
+guides/compression-and-encryption
+guides/bounded-archives
+guides/repository-traversal
 guides/context-cache
 guides/display-progress
-guides/ui-terminal
-guides/ui-text
-guides/ui-buffer
-guides/ui-scheduling
-guides/ui-feedback
-guides/ui-operations
-guides/ui-rendering
-guides/ui-layout
-guides/ui-editing
-guides/ui-overlays
-guides/ui-collections
-guides/ui-ledger
-guides/repository-traversal
-guides/bounded-archives
-guides/compression-and-encryption
-guides/protected-code
 guides/text-and-data
-guides/utilities
 guides/regex
+guides/system-info
 ```
 
 ```{toctree}
 :maxdepth: 2
 :caption: Reference
 
+cli
 api/index
+guides/imports
 ```
 
-## Project Links
-
-- Source code: <https://github.com/cereja-project/cereja>
-- Issues: <https://github.com/cereja-project/cereja/issues/new/choose>
-- PyPI: <https://pypi.org/project/cereja/>
-- License: MIT
+[Source on GitHub](https://github.com/cereja-project/cereja) · [Report an issue](https://github.com/cereja-project/cereja/issues/new/choose) · [Package on PyPI](https://pypi.org/project/cereja/)
