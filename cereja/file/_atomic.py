@@ -10,6 +10,32 @@ import time
 __all__ = ["atomic_open", "atomic_write", "file_lock"]
 
 _POLL_SECONDS = 0.05
+_REPLACE_RETRY_SECONDS = 2.0
+_WINDOWS = os.name == "nt"
+
+
+def _replace(source, destination):
+    """``os.replace``, retried briefly on Windows while another process holds ``destination`` open.
+
+    Windows refuses to replace a file that a reader opened without delete sharing, which is
+    what Python's ``open`` does. Such readers finish quickly, so a short bounded retry keeps
+    the rename atomic instead of failing; the last ``PermissionError`` is raised if it never
+    becomes free. Other platforms replace open files directly and are not retried.
+    """
+    if not _WINDOWS:
+        os.replace(source, destination)
+        return
+    deadline = time.monotonic() + _REPLACE_RETRY_SECONDS
+    delay = 0.001
+    while True:
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, _POLL_SECONDS)
 
 
 def _create_temporary(destination):
@@ -51,6 +77,9 @@ def atomic_open(path, mode="wb", *, overwrite=True, sync=True, **open_kwargs):
         once the rename is visible. Directory entries are not synced.
     :param open_kwargs: passed to :func:`open`, for example ``encoding`` or ``newline``.
     :raises ValueError: for a mode that does not write a new file.
+    :raises PermissionError: on Windows, if another process keeps ``path`` open for about
+        two seconds; publication is retried until then. A reader on Windows can also get a
+        brief ``PermissionError`` while the rename happens, and should retry its open.
     """
     if type(overwrite) is not bool or type(sync) is not bool:
         raise TypeError("overwrite and sync must be bool")
@@ -71,7 +100,7 @@ def atomic_open(path, mode="wb", *, overwrite=True, sync=True, **open_kwargs):
                 stream.flush()
                 os.fsync(stream.fileno())
         if overwrite:
-            os.replace(temporary, destination)
+            _replace(temporary, destination)
         else:
             os.link(temporary, destination)
     finally:

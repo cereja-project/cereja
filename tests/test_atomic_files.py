@@ -24,6 +24,17 @@ with file_lock(sys.argv[1]):
 """
 
 
+def _read_bytes(path):
+    """Read ``path``; on Windows a reader may briefly be refused while a rename replaces it."""
+    while True:
+        try:
+            return path.read_bytes()
+        except PermissionError:
+            if os.name != "nt":
+                raise
+            time.sleep(0.001)
+
+
 class AtomicWriteTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -102,6 +113,39 @@ class AtomicWriteTest(unittest.TestCase):
         finally:
             os.umask(previous)
 
+    def test_windows_publication_waits_for_a_reader_to_close_the_file(self):
+        from cereja.file import _atomic
+        target = self.root / "busy.txt"
+        calls = []
+
+        def replace(source, destination):
+            calls.append(destination)
+            if len(calls) < 3:
+                raise PermissionError(13, "in use")
+            return real_replace(source, destination)
+
+        real_replace = os.replace
+        with mock.patch.object(_atomic, "_WINDOWS", True), mock.patch.object(_atomic.os, "replace", replace):
+            atomic_write(target, "done")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(target.read_text(), "done")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_windows_publication_gives_up_and_cleans_up_when_the_file_stays_busy(self):
+        from cereja.file import _atomic
+        target = self.root / "busy.txt"
+        atomic_write(target, "old")
+
+        def replace(source, destination):
+            raise PermissionError(13, "in use")
+
+        with mock.patch.object(_atomic, "_WINDOWS", True), mock.patch.object(_atomic.os, "replace", replace), \
+                mock.patch.object(_atomic, "_REPLACE_RETRY_SECONDS", 0.05):
+            with self.assertRaises(PermissionError):
+                atomic_write(target, "new")
+        self.assertEqual(target.read_text(), "old")
+        self.assertEqual(self.leftovers(), [])
+
     def test_readers_see_only_complete_versions(self):
         target = self.root / "shared.txt"
         versions = [b"a" * 200_000, b"b" * 300_000]
@@ -111,7 +155,7 @@ class AtomicWriteTest(unittest.TestCase):
 
         def read():
             while not stop.is_set():
-                seen.add(target.read_bytes())
+                seen.add(_read_bytes(target))
 
         reader = threading.Thread(target=read)
         reader.start()
@@ -208,7 +252,7 @@ class FileIOSaveTest(unittest.TestCase):
 
         def read():
             while not stop.is_set():
-                seen.add(target.read_bytes())
+                seen.add(_read_bytes(target))
 
         reader = threading.Thread(target=read)
         reader.start()
