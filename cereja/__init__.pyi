@@ -85,6 +85,11 @@ from cereja.display._display import (
     State as State,
     console as console,
 )
+from cereja.file._atomic import (
+    atomic_open as atomic_open,
+    atomic_write as atomic_write,
+    file_lock as file_lock,
+)
 from cereja.file._io import (
     FileIO as FileIO,
 )
