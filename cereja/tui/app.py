@@ -5,6 +5,7 @@ import time
 
 from cereja._version import __version__
 from cereja.ui.buffer import CellBuffer, Rect, Style
+from cereja.ui.collections import Row, SelectableList
 from cereja.ui.editing import TextInput, copy_action
 from cereja.ui.events import (KeyEvent, PasteEvent, ResizeEvent, TimerEvent, EOFEvent,
                               QuitEvent, InputErrorEvent, ProgressEvent)
@@ -23,6 +24,7 @@ from .system import DEFAULT_SECTIONS, validate_sections, parse_sections, failure
 
 
 HELP = ('Cereja TUI keyboard\n\n'
+        'Home: Up/Down selects a task; Enter opens its form.\n'
         '/ discovers registered commands. Enter/Tab inserts a suggestion; a later Enter submits.\n'
         'Paste is literal text, including newlines. q remains text.\n'
         'Tab/Shift+Tab: composer, block, content, Copy, Latest, Help, Exit.\n'
@@ -32,6 +34,7 @@ HELP = ('Cereja TUI keyboard\n\n'
         'Ctrl+C copies an active text selection in its owning surface; otherwise requests exit.\n'
         'F1 opens help. Escape closes the top overlay or returns to the composer.\n'
         'Forms: Tab visits fields and actions. Enter validates.\n'
+        'Tree: Ctrl+Space or F2 suggests folders. Arrows choose; Enter confirms. Run starts work.\n'
         'Large files: Enter in Folder continues to size; Search starts work. Advanced keeps limits.\n'
         'Only one operation runs. Navigation and help remain available.\n'
         'Exit during work defaults to Stay; Wait then exit is reversible.\n'
@@ -128,19 +131,26 @@ class TUI:
                       help='system,os,cpu,memory,gpu,motherboard,bios. Explicit Run/Refresh only. '
                            'No Cancel, polling or global deadline. Missing fields are Unavailable.'),
         ), primary='Run/Refresh', max_input_bytes=128)
-        self.tree_form = ParameterForm('tree-form', 'Tree: explicit root, read only', (
-            FormField('root', 'Root directory', '', required=True, validator=_path_error),
-            FormField('depth', 'Depth (0..8)', '3', required=True,
+        from .paths import TreeForm
+        self.tree_form = TreeForm('tree-form', 'Browse directory tree (read-only)', (
+            FormField('root', 'Folder path (e.g. .)', '', required=True, validator=_path_error,
+                      help='Type a path (. is the current folder). Ctrl+Space or F2 lists folders.'),
+            FormField('depth', 'Maximum depth (0..8)', '3', required=True,
                       validator=lambda value: None if value.isascii() and value.isdecimal() and 0 <= int(value) <= 8 else 'Use 0..8'),
         ), primary='Run', max_input_bytes=1024)
+        self.tree_form.bind(self.loop)
+        self._task_forms = dict(self.workflow_forms, system=self.system_form, tree=self.tree_form)
+        home = sorted((c for c in COMMANDS if c.home is not None and c.availability == 'Available UI'),
+                      key=lambda c: c.home[0])
+        self._home_tasks = SelectableList('home-tasks', (Row(c.name, (c.home[1],)) for c in home))
         self.results.append('/home', self.home())
         self._sync_focus()
-        self.focus.focus('find-large-files')
+        self.focus.focus('home-tasks')
 
     def home(self):
         return (f'Cereja TUI {__version__}\n\n'
-                'Choose Find large files on Home and press Enter. No command is needed.\n'
-                'Other capabilities: type /. Select a suggestion, then submit explicitly.\n'
+                'Use the arrow keys to choose a task on Home. Enter opens its form.\n'
+                'Type / to discover commands. Select a suggestion, then submit explicitly.\n'
                 'Use /examples for bounded synthetic demonstrations; /tools for the catalogue.\n'
                 'System, Tree, Large files, Context, Archives and Download: explicit forms and bounded operations.\n'
                 'Opening Home does not collect hardware, filesystem or network data.\n'
@@ -165,13 +175,20 @@ class TUI:
         available = self.results.current is not None
         home = available and self.results.current.command == '/home'
         self.focus.update(FocusScope('ledger', (
-            FocusTarget('find-large-files', enabled=home), FocusTarget('composer'), FocusTarget('block', enabled=available),
+            FocusTarget('home-tasks', enabled=home), FocusTarget('composer'), FocusTarget('block', enabled=available),
             FocusTarget('content', enabled=available), FocusTarget('copy', enabled=available),
             FocusTarget('latest', enabled=bool(self.results.blocks) and not self.results.follow_latest),
             FocusTarget('help'), FocusTarget('exit'))))
 
     def _help(self, text=HELP, title='Help'):
         self.overlays.open(HelpOverlay('ledger-help', title, text))
+
+    def _open_task_form(self, name):
+        self.notice = ''
+        if BY_NAME[name].availability == 'Unavailable UI':
+            self._help('System unavailable: collector supports Windows, Linux and macOS only.', '/system')
+        else:
+            self.overlays.open(self._task_forms[name])
 
     def submit(self):
         try:
@@ -186,15 +203,8 @@ class TUI:
             self._help(capability.description(), '/' + name + ': Planned UI')
         elif name == 'help':
             self._help(BY_NAME[args[0]].description() if args else HELP)
-        elif name == 'system':
-            if sys.platform != 'win32' and not sys.platform.startswith('linux') and sys.platform != 'darwin':
-                self._help('System unavailable: collector supports Windows, Linux and macOS only.', '/system')
-            else:
-                self.overlays.open(self.system_form)
-        elif name in self.workflow_forms:
-            self.overlays.open(self.workflow_forms[name])
-        elif name == 'tree':
-            self.overlays.open(self.tree_form)
+        elif name in self._task_forms:
+            self._open_task_form(name)
         elif name == 'examples':
             if args:
                 self._example(args[0], 20)
@@ -205,9 +215,12 @@ class TUI:
                 'Capability catalogue (references do not execute)\n\n' +
                 '\n\n'.join(c.description() for c in COMMANDS + REFERENCES))
             self.results.append('/' + name, text)
+            if name == 'home':
+                # This is explicit navigation, not a background result arriving.
+                self.results.latest()
         self._sync_focus()
         if name == 'home':
-            self.focus.focus('find-large-files')
+            self.focus.focus('home-tasks')
 
     def _system(self, value):
         try:
@@ -570,11 +583,11 @@ class TUI:
         if isinstance(event, (EOFEvent, QuitEvent)):
             self.activity.close()
             self.bridge.close()
-            for form in (self.workflow_forms['large-files'], self._file_form):
+            for form in (self.workflow_forms['large-files'], self.tree_form, self._file_form):
                 if form is not None:
                     form.close()
             return
-        for form in (self.workflow_forms['large-files'], self._file_form):
+        for form in (self.workflow_forms['large-files'], self.tree_form, self._file_form):
             if form is not None and form.consume(event):
                 self.render()
                 return
@@ -598,7 +611,7 @@ class TUI:
         if isinstance(event, ResizeEvent):
             self.render()
             return
-        if (self.overlays.top is None and self.focus.focused == 'find-large-files'
+        if (self.overlays.top is None and self.focus.focused == 'home-tasks'
                 and (isinstance(event, PasteEvent) or isinstance(event, KeyEvent) and event.text)):
             # Typing remains literal command editing, never a task shortcut.
             self.focus.focus('composer')
@@ -623,7 +636,8 @@ class TUI:
             if action.kind == 'file-action':
                 self.overlays.close()
                 self._choose_file_action(dict(action.values)['action'], overlay.record)
-            if action.kind == 'focus-field' and overlay is self.workflow_forms['large-files']:
+            if action.kind == 'focus-field' and (overlay is self.tree_form or
+                                                overlay is self.workflow_forms['large-files']):
                 self.focus.focus(dict(action.values)['field'])
             if action.kind == 'submit' and isinstance(overlay, ParameterForm):
                 # A validated form starts a new attempt, like composer submit.
@@ -720,15 +734,18 @@ class TUI:
                 self._help(action.content.text, 'Tree path')
             if action.kind != 'unhandled':
                 return
+        if focused == 'home-tasks' and not event.modifiers:
+            action = self._home_tasks.handle(event)
+            if action.kind == 'inspect':
+                self._open_task_form(action.identity)
+            if action.kind != 'unhandled':
+                return
         if event.key == 'c' and event.modifiers == {'ctrl'}:
             self._action(copy_action(block.selection if block and focused == 'content' else None))
         elif event.key == 'a' and event.modifiers == {'ctrl'} and focused == 'content':
             self.results.select_text()
         elif not event.modifiers and event.key == 'enter':
-            if focused == 'find-large-files':
-                self.notice = ''
-                self.overlays.open(self.workflow_forms['large-files'])
-            elif focused == 'help':
+            if focused == 'help':
                 self._help()
             elif focused == 'exit':
                 self._exit()
@@ -764,12 +781,11 @@ class TUI:
             return '0 results'
         if block.command == '/home' and block.selection is None:
             frame.draw_text(body.x, body.y, 'Choose a task', clip=body, style=Style(bold=True))
-            focused = self.focus.focused == 'find-large-files'
-            frame.draw_text(body.x, body.y + 1, ('> ' if focused else '  ') + '[Find large files]',
-                            clip=body, style=Style(reverse=focused, bold=True))
-            frame.draw_text(body.x, body.y + 2, 'Find the biggest files in a folder.', clip=body)
-            frame.draw_text(body.x, body.y + 3, 'Other tasks: type / for commands.', clip=body)
-            return 'Enter: start | No automatic scan'
+            # The application pager already owns the footer. Clip the
+            # collection status row without sacrificing a visible task row.
+            tasks = Rect(body.x, body.y + 1, body.width, body.height)
+            self._home_tasks.paint(frame, tasks, clip=body, focused=self.focus.focused == 'home-tasks')
+            return 'Up/Down choose | Enter open'
         index = self.results.blocks.index(block)
         browser = self._file_browser(block)
         file_list = browser is not None and block.selection is None
@@ -867,7 +883,7 @@ class TUI:
                                          isinstance(self.overlays.top, Suggestions))
         cursor = input_view.cursor
         focused = self.focus.focused
-        if focused == 'find-large-files' and self.overlays.top is None:
+        if focused == 'home-tasks' and self.overlays.top is None:
             command_row = Rect(2, height - 3, width - 4, 1)
             frame.clear(clip=command_row)
             frame.draw_text(2, height - 3, '/ commands | F1 help | Ctrl+C exit', clip=command_row)
@@ -885,7 +901,7 @@ class TUI:
             hints = 'Tab choose | Enter | F1 help'
         else:
             hints = {
-                'find-large-files': 'Enter start | Tab commands | F1 help',
+                'home-tasks': 'Tab command bar | F1 help',
                 'composer': 'Tab inspect | F1 help | ^C exit',
                 'block': 'Left/Right results | Enter inspect',
                 'content': 'Tab next | F1 help | Esc command',
@@ -926,7 +942,24 @@ class TUI:
             if isinstance(self.overlays.top, FileMenu):
                 self.overlays.top.reveal(max(0, body.height - 2))
             shelf = isinstance(self.overlays.top, Suggestions)
-            if self.overlays.top is self.workflow_forms['large-files']:
+            tree_form_open = self.overlays.top is self.tree_form
+            if tree_form_open:
+                # The form owns the dock: reclaim the background pager and
+                # composer rows while keeping the last line for keyboard/status.
+                form_area = Rect(body.x, body.y, body.width, status_rect.y - body.y)
+                view = self.overlays.paint(frame, form_area, status_rect, height=form_area.height)
+                if not self.bridge.active and not self.notice:
+                    frame.clear(clip=status_rect)
+                    if self.tree_form.completing:
+                        tree_hint = 'Enter use | Esc close suggestions'
+                    elif focused == 'root':
+                        tree_hint = 'Ctrl+Space/F2 folders | Enter next'
+                    elif focused == 'depth':
+                        tree_hint = 'Enter next | Up folder | Esc Back'
+                    else:
+                        tree_hint = f'Left/Right choose | Enter {action}'
+                    frame.draw_text(status_rect.x, status_rect.y, tree_hint, clip=status_rect)
+            elif self.overlays.top is self.workflow_forms['large-files']:
                 view = self.overlays.top.paint(frame, body, dock, self.focus.focused)
             else:
                 view = self.overlays.paint(frame, body, dock, current_target=self._workflow_target(),
@@ -940,16 +973,18 @@ class TUI:
             from .paths import PathForm
             if isinstance(self.overlays.top, PathForm) and self.overlays.top.paint_completions(frame, body):
                 cursor = Cursor()
-            frame.clear(clip=Rect(2, height - 5, width - 4, 1))
-            if self.overlays.top is self.workflow_forms['large-files']:
-                form = self.overlays.top
-                progress = ('Advanced limits | Search when ready' if form.advanced else
-                            'Step 1/2: Folder' if focused == 'root' else
-                            'Step 2/2: Minimum size' if focused == 'min_size_bytes' else
-                            'Ready to search | Advanced' + ('*' if form.customized else ''))
-            else:
-                progress = f'Overlay {view.viewport.offset[1] + 1}/{max(1, view.viewport.content_height)}'
-            frame.draw_text(2, height - 5, progress, clip=Rect(2, height - 5, width - 4, 1))
+            if not tree_form_open:
+                progress_row = Rect(2, height - 5, width - 4, 1)
+                frame.clear(clip=progress_row)
+                if self.overlays.top is self.workflow_forms['large-files']:
+                    form = self.overlays.top
+                    progress = ('Advanced limits | Search when ready' if form.advanced else
+                                'Step 1/2: Folder' if focused == 'root' else
+                                'Step 2/2: Minimum size' if focused == 'min_size_bytes' else
+                                'Ready to search | Advanced' + ('*' if form.customized else ''))
+                else:
+                    progress = f'Overlay {view.viewport.offset[1] + 1}/{max(1, view.viewport.content_height)}'
+                frame.draw_text(progress_row.x, progress_row.y, progress, clip=progress_row)
         if self.exit_open:
             frame.clear(clip=body)
             frame.draw_text(body.x, body.y, 'Exit: operation owns the slot', clip=body)
@@ -978,7 +1013,7 @@ class TUI:
             self.closed = True
             self.activity.close()
             self.bridge.close()
-            for form in (self.workflow_forms['large-files'], self._file_form):
+            for form in (self.workflow_forms['large-files'], self.tree_form, self._file_form):
                 if form is not None:
                     form.close()
             self.loop.close()
