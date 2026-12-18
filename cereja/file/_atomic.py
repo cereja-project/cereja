@@ -125,7 +125,18 @@ def atomic_write(path, data, *, overwrite=True, sync=True, encoding="utf-8"):
     return Path(path).absolute()
 
 
+# errno values that mean "another holder has the lock"; anything else is a real failure.
+_BUSY = frozenset(code for code in (getattr(errno, name, None) for name in
+                                    ("EAGAIN", "EWOULDBLOCK", "EACCES", "EDEADLK", "EDEADLOCK"))
+                  if code is not None)
+
+
 def _try_lock(stream):
+    """Try once to take the lock: True when taken, False when another holder has it.
+
+    Other errors, such as ``ENOLCK`` on a filesystem without locks, are raised, so a
+    caller waiting with ``timeout=None`` fails at once instead of waiting forever.
+    """
     try:
         if os.name == "nt":
             import msvcrt
@@ -133,8 +144,10 @@ def _try_lock(stream):
         else:
             import fcntl
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return False
+    except OSError as error:
+        if error.errno in _BUSY:
+            return False
+        raise
     return True
 
 
@@ -162,6 +175,8 @@ def file_lock(path, *, timeout=0.0):
     :param timeout: seconds to wait for another holder; ``0`` tries once and ``None``
         waits without limit.
     :raises BlockingIOError: when the lock is still held by someone else after ``timeout``.
+    :raises OSError: when the operating system cannot lock the file at all, for example
+        ``ENOLCK`` on a network filesystem without lock support.
     """
     if timeout is not None and (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
                                 or timeout < 0):

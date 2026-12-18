@@ -1,5 +1,6 @@
 """Atomic publication and the interprocess file lock in cereja.file."""
 
+import errno
 import os
 from pathlib import Path
 import subprocess
@@ -221,6 +222,48 @@ class FileLockTest(unittest.TestCase):
             with self.subTest(timeout=timeout), self.assertRaises(ValueError):
                 with file_lock(self.lock, timeout=timeout):
                     pass
+
+
+class FileLockErrorTest(unittest.TestCase):
+    """Only "held by someone else" is retried; other lock failures surface at once."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.lock = Path(directory.name) / "data.lock"
+
+    def lock_failing_with(self, code):
+        error = OSError(code, os.strerror(code))
+        if os.name == "nt":
+            import msvcrt
+            return mock.patch.object(msvcrt, "locking", side_effect=error)
+        import fcntl
+        return mock.patch.object(fcntl, "flock", side_effect=error)
+
+    def test_an_unsupported_lock_raises_instead_of_waiting_forever(self):
+        outcome = []
+
+        def take():
+            try:
+                with file_lock(self.lock, timeout=None):
+                    outcome.append("locked")
+            except OSError as error:
+                outcome.append(error.errno)
+
+        with self.lock_failing_with(errno.ENOLCK):
+            worker = threading.Thread(target=take, daemon=True)
+            worker.start()
+            worker.join(5)
+        self.assertFalse(worker.is_alive(), "file_lock kept waiting on an error that is not contention")
+        self.assertEqual(outcome, [errno.ENOLCK])
+
+    def test_contention_is_still_retried_until_the_timeout(self):
+        busy = errno.EACCES if os.name == "nt" else errno.EWOULDBLOCK
+        with self.lock_failing_with(busy) as locked:
+            with self.assertRaises(BlockingIOError):
+                with file_lock(self.lock, timeout=0.2):
+                    pass
+        self.assertGreater(locked.call_count, 1)
 
 
 class FileIOSaveTest(unittest.TestCase):
