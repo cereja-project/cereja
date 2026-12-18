@@ -4,7 +4,6 @@ import logging
 import os
 import re
 import pickle
-import tempfile
 from abc import ABCMeta, abstractmethod, ABC
 from io import BytesIO
 from typing import (
@@ -25,6 +24,7 @@ from .._requests import request
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from ..display import Progress
+from ._atomic import atomic_open
 from ..config import DATA_UNIT_MAP
 from ..system import Path, mkdir
 from ..array import get_cols, flatten, get_shape
@@ -485,17 +485,15 @@ class _FileIO(_IFileIO, ABC):
         mode = mode or self._get_mode("w")
         assert "w" in mode, f"{mode} for write isn't valid."
         encoding = None if self._is_byte else "utf-8"
-        with tempfile.TemporaryDirectory() as tmpdirname:
-            tmp_file = Path(tmpdirname).join(self.name)
-            if not self._newline and not self._is_byte:
-                kwargs.update({"newline": ""})
-            try:
-                with open(tmp_file, mode=mode, encoding=encoding, **kwargs) as fp:
-                    self._save_fp(fp)
-            except Exception as err:
-                raise IOError(f"Error writing to the file system file: {err}")
-            tmp_file.cp(self.path)
-            self._last_update = self.updated_at
+        if not self._newline and not self._is_byte:
+            kwargs.update({"newline": ""})
+        # Readers see the old file or the complete new one; a symlink keeps pointing at its target.
+        try:
+            with atomic_open(os.path.realpath(self.path.path), mode, encoding=encoding, **kwargs) as fp:
+                self._save_fp(fp)
+        except Exception as err:
+            raise IOError(f"Error writing to the file system file: {err}")
+        self._last_update = self.updated_at
 
     def delete(self):
         self._path.rm()
@@ -1046,18 +1044,14 @@ class _ZipFileIO(_FileIO):
             force=False,
             **kwargs,
     ):
-        with tempfile.TemporaryDirectory() as tmpdirname:
-            tmp_file = Path(tmpdirname).join(self.name)
-            try:
-                with ZipFile(
-                        tmp_file.path, mode="w", compression=ZIP_DEFLATED
-                ) as myzip:
+        try:
+            with atomic_open(os.path.realpath(self.path.path), "wb") as stream:
+                with ZipFile(stream, mode="w", compression=ZIP_DEFLATED) as myzip:
                     for i in self.data:
                         myzip.write(i)
-            except Exception as err:
-                raise IOError(f"Error writing to the file system file: {err}")
-            tmp_file.cp(self.path)
-            self._last_update = self.updated_at
+        except Exception as err:
+            raise IOError(f"Error writing to the file system file: {err}")
+        self._last_update = self.updated_at
 
     def parse(self,
               data):
