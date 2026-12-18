@@ -72,7 +72,10 @@ EXPORTS = {
         flatten get_cols get_min_max get_shape is_empty prod rand_n rand_uniform
         remove_duplicate_items reshape shape_is_ok sub
     """),
-    "cereja.file": _objects("cereja.file._io", "FileIO"),
+    "cereja.file": {
+        **_objects("cereja.file._io", "FileIO"),
+        **_objects("cereja.file._atomic", "atomic_open atomic_write file_lock"),
+    },
     "cereja.display": _objects("cereja.display._display", "Progress State console"),
     "cereja.date": _objects("cereja.date._datetime", "AmbiguousDateFormatError DateTime"),
     "cereja.hashtools": {
