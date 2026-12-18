@@ -1,5 +1,6 @@
 """Task-first large-file journey, including keyboard and compact layout contracts."""
 import unittest
+import os
 import tempfile
 import time
 from pathlib import Path
@@ -29,17 +30,143 @@ class JourneyTests(unittest.TestCase):
         for size in ((40, 12), (80, 24)):
             self.size = size
             self.assertIn('Find large files', self.text())
-        self.assertEqual(self.app.focus.focused, 'find-large-files')
+        self.assertEqual(self.app.focus.focused, 'home-tasks')
         with patch('os.scandir', side_effect=AssertionError('opening a task must not scan')):
             self.app.handle(KeyEvent('enter'))
             self.assertIs(self.app.overlays.top, self.app.workflow_forms['large-files'])
             self.assertEqual(self.app.focus.focused, 'root')
             self.assertFalse(self.app.bridge.active)
             self.app.handle(KeyEvent('escape'))
-        self.assertEqual(self.app.focus.focused, 'find-large-files')
+        self.assertEqual(self.app.focus.focused, 'home-tasks')
+
+    def test_home_opens_tree_with_arrows_and_restores_the_same_task(self):
+        with patch('os.scandir', side_effect=AssertionError('opening a task must not scan')):
+            for size in ((40, 12), (80, 24)):
+                with self.subTest(size=size):
+                    self.size = size
+                    self.app.handle(KeyEvent('home'))
+                    self.assertIn('Find large files', self.text())
+                    self.app.handle(KeyEvent('enter'))
+                    self.assertIs(self.app.overlays.top, self.app.workflow_forms['large-files'])
+                    self.app.handle(KeyEvent('escape'))
+                    self.app.handle(KeyEvent('down'))
+                    self.assertIn('Browse directory tree', self.text())
+                    self.app.handle(KeyEvent('enter'))
+                    self.assertIs(self.app.overlays.top, self.app.tree_form)
+                    self.assertFalse(self.app.bridge.active)
+                    self.app.handle(KeyEvent('escape'))
+                    self.app.handle(KeyEvent('enter'))
+                    self.assertIs(self.app.overlays.top, self.app.tree_form)
+                    self.assertEqual(self.app.composer.text, '')
+                    self.app.handle(KeyEvent('escape'))
+
+    def test_tree_form_shows_both_fields_and_docks_actions_without_overlay_counter(self):
+        self.app.handle(KeyEvent('down'))
+        self.app.handle(KeyEvent('enter'))
+        for size in ((40, 12), (80, 24)):
+            with self.subTest(size=size):
+                self.size = size
+                screen = self.text()
+                rows = screen.splitlines()
+                self.assertIn('Browse directory tree (read-only)', screen)
+                self.assertIn('Folder path', screen)
+                depth_row = next((i for i, row in enumerate(rows) if 'Maximum depth (0..8)' in row), None)
+                self.assertIsNotNone(depth_row)
+                self.assertEqual(rows[depth_row + 1].strip(), '3')
+                self.assertIn('[Run] [Back] [Help]', rows[-2])
+                self.assertNotIn('Overlay', screen)
+                self.assertFalse(self.app.bridge.active)
+        self.app.handle(KeyEvent('tab'))
+        self.assertEqual(self.app.focus.focused, 'depth')
+        self.app.handle(KeyEvent('tab'))
+        self.assertIn('>[Run]', self.text().splitlines()[-2])
+        self.app.handle(KeyEvent('enter'))
+        self.assertIn('Required', self.text())
+        self.assertEqual(self.app.focus.focused, 'root')
+        self.assertFalse(self.app.bridge.active)
+        self.app.handle(KeyEvent('f1'))
+        self.assertIn('Context help', self.text())
+        self.app.handle(KeyEvent('escape'))
+        self.assertIs(self.app.overlays.top, self.app.tree_form)
+        self.assertEqual(self.app.focus.focused, 'root')
+        self.app.handle(KeyEvent('escape'))
+        self.assertEqual(self.app.focus.focused, 'home-tasks')
+
+    def test_tree_completion_uses_arrows_then_enter_before_explicit_run(self):
+        self.size = (40, 12)
+        for name in ('Arvore alpha', 'Arvore beta'):
+            (self.root / name).mkdir()
+        (self.root / 'Arvore file').touch()
+        self.app.handle(KeyEvent('down'))
+        self.app.handle(KeyEvent('enter'))
+        self.app.handle(PasteEvent(str(self.root / 'Arvore')))
+        self.app.handle(KeyEvent('space', modifiers={'ctrl'}))
+        form = self.app.tree_form
+        deadline = time.monotonic() + 2
+        while not form.completions and time.monotonic() < deadline:
+            self.app.loop.turn(block=False)
+            time.sleep(.005)
+        self.assertEqual(len(form.completions), 2)
+        self.assertIn('Arvore alpha', self.text())
+        self.app.handle(KeyEvent('down'))
+        self.app.handle(KeyEvent('enter', repeat=2))
+        selected = str(self.root / 'Arvore beta') + os.sep
+        self.assertEqual(form.input('root').text, selected)
+        self.assertEqual(self.app.focus.focused, 'root')
+        self.assertFalse(self.app.bridge.active)
+        self.app.handle(KeyEvent('enter'))
+        self.assertEqual(self.app.focus.focused, 'depth')
+        self.app.handle(KeyEvent('enter'))
+        self.assertEqual(self.app.focus.focused, '@primary')
+        self.app.handle(KeyEvent('right'))
+        self.assertEqual(self.app.focus.focused, '@back')
+        self.app.handle(KeyEvent('left'))
+        self.assertEqual(self.app.focus.focused, '@primary')
+        with patch.object(self.app, '_tree') as run:
+            self.app.handle(KeyEvent('enter'))
+            run.assert_called_once_with(selected, 3)
+
+    def test_tree_escape_closes_suggestions_without_backing_out(self):
+        self.app.handle(KeyEvent('down'))
+        self.app.handle(KeyEvent('enter'))
+        with patch('cereja.tui.paths.directory_completions', return_value=(('example',), '')):
+            self.app.handle(KeyEvent('f2'))
+            form = self.app.tree_form
+            deadline = time.monotonic() + 2
+            while not form.completions and time.monotonic() < deadline:
+                self.app.loop.turn(block=False)
+                time.sleep(.005)
+            self.assertEqual(form.completions, ('example',))
+        self.assertEqual(form.input('root').text, '')
+        self.app.handle(KeyEvent('escape'))
+        self.assertIs(self.app.overlays.top, form)
+        self.assertFalse(form.completing)
+        self.app.handle(KeyEvent('enter'))
+        self.assertIn('Required', self.text())
+        self.assertFalse(self.app.bridge.active)
+
+    def test_home_last_task_scrolls_into_view_on_compact_terminal(self):
+        self.size = (40, 12)
+        self.app.handle(KeyEvent('end'))
+        self.assertIn('Downloads', self.text())
+        self.assertNotIn('Find large files', self.text())
+        self.app.handle(KeyEvent('enter'))
+        self.assertIs(self.app.overlays.top, self.app.workflow_forms['download'])
+        self.assertFalse(self.app.bridge.active)
+
+    def test_home_command_reopens_task_list_from_a_prior_result(self):
+        prior = self.app.results.append('/diagnostics', 'Retained diagnostics')
+        self.app.results.append('/tools', 'Newer catalogue')
+        self.app.results.select(prior.identity)
+        self.app.focus.focus('composer')
+        self.app.composer.insert('/home')
+        self.app.handle(KeyEvent('enter'))
+        self.assertIn('Choose a task', self.text())
+        self.app.handle(KeyEvent('enter'))
+        self.assertIs(self.app.overlays.top, self.app.workflow_forms['large-files'])
 
     def test_typing_and_paste_from_home_use_the_existing_composer(self):
-        self.assertEqual(self.app.focus.focused, 'find-large-files')
+        self.assertEqual(self.app.focus.focused, 'home-tasks')
         self.app.handle(PasteEvent('/large-files\n/home'))
         self.assertEqual(self.app.focus.focused, 'composer')
         self.assertEqual(self.app.composer.text, '/large-files\n/home')

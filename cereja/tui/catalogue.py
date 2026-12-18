@@ -13,6 +13,7 @@ class Capability:
     parameters: str = ''
     example: str = ''
     guide: str = ''
+    home: tuple[int, str] | None = None
 
     @property
     def availability(self):
@@ -46,29 +47,29 @@ COMMANDS = (
     Capability('system', 'Inspect system information after explicit Run/Refresh (Windows/Linux/macOS).', 'Available UI',
                ('cereja system info',), ('cereja.system.hardware.info',),
                'Basic only; explicit comma-separated sections in the form. Identifiers excluded. No Cancel or periodic refresh.',
-               'cereja system info --help', 'docs/guides/system-info.md'),
+               'cereja system info --help', 'docs/guides/system-info.md', home=(2, 'System information')),
     Capability('tree', 'Inspect an explicit directory tree. No filesystem browser.', 'Available UI',
                ('cereja tree',), ('cereja.system.render_repository_tree',),
                'Explicit root and depth 0..8. Bounded structured child loads; incomplete results are explicit.',
-               'cereja tree PATH --depth 3', 'docs/guides/repository-traversal.md'),
+               'cereja tree PATH --depth 3', 'docs/guides/repository-traversal.md', home=(1, 'Browse directory tree')),
     Capability('large-files', 'Find large regular files from metadata, including hidden and binary files.', 'Available UI',
                ('cereja large-files',), ('cereja.system.file_sizes.find_large_files',),
                'Explicit root and API limits. No content reads, repository filters or links. No Cancel or scan deadline.',
-               'cereja large-files PATH --max-results 20', 'docs/guides/file-sizes.md'),
+               'cereja large-files PATH --max-results 20', 'docs/guides/file-sizes.md', home=(0, 'Find large files')),
     Capability('context', 'Search text under explicit roots.', 'Available UI',
                ('cereja context search',), ('cereja.system.search_text_context',),
                'Roots, query, extensions and limits. Result limits are not whole-scan bounds.',
-               'cereja context search --root ROOT --query TEXT', 'docs/guides/context-cache.md'),
+               'cereja context search --root ROOT --query TEXT', 'docs/guides/context-cache.md', home=(3, 'Search text')),
     Capability('compress', 'Compress/decompress files and directories.', 'Available UI',
                ('cereja compress', 'cereja decompress'),
                ('cereja.hashtools.compress_file', 'cereja.hashtools.decompress_file',
                 'cereja.hashtools.compress_dir', 'cereja.hashtools.decompress_dir'),
                'File/directory, action, source and new destination. Bounded zlib CJZ; no overwrite or merge. Directory extraction requires Windows.',
-               'cereja compress --help', 'docs/guides/bounded-archives.md'),
+               'cereja compress --help', 'docs/guides/bounded-archives.md', home=(4, 'Archives')),
     Capability('download', 'Download to an explicit destination.', 'Available UI',
                ('cereja download',), ('cereja.transfers.download',),
                'HTTP(S) URL and new destination. 16 MiB cap, finite I/O timeouts, verified TLS. No Cancel/resume.',
-               'cereja download --help', 'docs/guides/ui-ledger.md'),
+               'cereja download --help', 'docs/guides/ui-ledger.md', home=(5, 'Downloads')),
     Capability('examples', 'Bounded synthetic text/layout, input/selection and progress/feedback.', 'Available UI',
                parameters='Kind: text, input, progress. Progress steps: 1..20.',
                guide='docs/guides/ui-ledger.md'),

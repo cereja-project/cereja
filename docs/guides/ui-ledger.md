@@ -40,7 +40,7 @@ uses the existing terminal session's capability detection and restoration.
 
 | Registered command | Current behavior |
 | --- | --- |
-| `/home` | Show the task entry for Find large files and command discovery. No automatic collection. |
+| `/home` | Show available application tasks. Opening a task does not start an operation. |
 | `/system` | Open the section form. Only explicit Run/Refresh starts basic, non-sensitive collection. |
 | `/tree` | Explicit root/depth form, bounded child loads, keyboard expand/collapse and path inspection. |
 | `/large-files` | Explicit root and all API limits; metadata-only size ranking in a worker, with incomplete/truncated results identified. |
@@ -60,10 +60,11 @@ passthrough. Invalid input remains in the composer, with a non-echoing error.
 identify existing entrypoints. `Reference` entries never promise a future UI.
 Static catalogue discovery imports no service, starts no worker and does no I/O.
 
-Home initially focuses **Find large files**. Enter opens that task without scanning;
-Back returns to Home. Typing or pasting from Home moves into ordinary command
-editing, with the same literal-paste protections. `/` remains the shortcut for all
-registered commands.
+Home initially selects **Find large files**. Use Up/Down to choose a task and Enter
+to open its form. Escape or Back from the form returns to the same task. Opening
+a form does not collect data, start a transfer, or change files. Typing or pasting
+from Home still moves into the command bar with the same literal-paste protections.
+`/` remains the shortcut for all registered commands.
 
 Typing `/` opens prefix suggestions with each command's purpose and availability.
 Enter/Tab inserts and closes discovery.
@@ -455,7 +456,13 @@ acceptance remains pending. Publication and exact-revision CI are tracked in #31
 ## Tree, Context, Archives and Download
 
 Tree uses the [structured repository API](repository-traversal.md), independent
-of terminal widgets. Root and depth (0..8) are explicit. Discovery does not scan.
+of terminal widgets. Pick a folder and a maximum depth (0..8); both are shown
+when the form opens. Type a folder path or press Ctrl+Space (F2 also works)
+to list matching folders. Use Up/Down to highlight a folder, Enter to insert
+it and Esc to close the list without changing the path. Outside the list,
+Enter advances from the folder to the depth and then to Run. Up/Down moves
+between fields and the footer, where Left/Right selects an action.
+Only activating Run starts the tree scan; opening the form does not read folders.
 The worker returns at most 48,000 JSON bytes; one UI-owned TreeView retains at
 most 64 nodes and 48,000 logical payload bytes. Each load examines at most 2,048
 entries with a 256-entry per-directory cap. Loading a nested node revalidates
