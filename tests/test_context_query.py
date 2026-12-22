@@ -105,6 +105,20 @@ class ContextQueryTest(unittest.TestCase):
         self.assertIn("render_target", snippets[1].text)
         self.assertEqual(len(snippets[1].text), 20)
 
+    def test_snippets_never_show_fewer_terms_than_the_first_lines(self):
+        # Greedy coverage would pick line 3 (four new terms) and show 5 of 7 terms;
+        # the first two lines already show 6, so they are kept.
+        snippets, _ = extract_snippets(
+            "t1 t2 t5\nt3 t4 t6\nt1 t2 t3 t4\nt7\n",
+            ("t1", "t2", "t3", "t4", "t5", "t6", "t7"), 2, 160,
+        )
+        self.assertEqual([snippet.line for snippet in snippets], [1, 2])
+
+    def test_snippet_window_centers_a_term_shortened_by_casefold_mapping(self):
+        line = "x" * 200 + "stra\u00dfe" + "y" * 200
+        snippets, _ = extract_snippets("mode 1\n" + line + "\n", ("mode", "strasse"), 2, 20)
+        self.assertEqual(snippets[1].text, "x" * 7 + "stra\u00dfe" + "y" * 7)
+
     def test_snippets_within_budget_are_all_returned_without_truncation(self):
         snippets, truncated = extract_snippets(
             "MODE 1\nTARGET 1\n", ("mode", "target"), 2, 160,

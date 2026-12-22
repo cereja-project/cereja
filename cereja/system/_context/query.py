@@ -78,27 +78,53 @@ def extract_snippets(text, terms, max_snippets, max_snippet_chars):
 
 def _select_snippets(lines, matching, terms, max_snippets, max_snippet_chars):
     """Pick up to max_snippets snippets, showing every term when the budget allows."""
+    folded = {}
+
     def snippet(position, focus_terms):
-        return _line_snippet(lines, matching[position], focus_terms, max_snippet_chars)
+        index = matching[position][0]
+        if index not in folded and len(lines[index]) > max_snippet_chars:
+            folded[index] = _FoldedLine(lines[index])
+        return _line_snippet(lines, matching[position], focus_terms, max_snippet_chars, folded.get(index))
 
     first = [snippet(position, terms) for position in range(min(max_snippets, len(matching)))]
-    if len(matching) <= max_snippets or frozenset().union(*(shown for _, shown in first)) >= frozenset(terms):
+    first_shown = frozenset().union(*(shown for _, shown in first))
+    if len(matching) <= max_snippets or first_shown >= frozenset(terms):
         return tuple(item for item, _ in first)
-    chosen = _cover_terms(matching, terms, max_snippets, snippet)
+    chosen, covered = _cover_terms(matching, terms, max_snippets, snippet)
     for position in range(len(matching)):
         if len(chosen) >= max_snippets:
             break
-        chosen.setdefault(position, snippet(position, terms)[0])
+        if position not in chosen:
+            chosen[position], shown = snippet(position, terms)
+            covered |= shown
+    if len(covered) <= len(first_shown):
+        # Greedy coverage is not optimal; never show fewer terms than the first lines did.
+        return tuple(item for item, _ in first)
     return tuple(chosen[position] for position in sorted(chosen))
 
 
-def _line_snippet(lines, match, focus_terms, max_snippet_chars):
+class _FoldedLine:
+    """A long line's casefolded text and, when folding changes its length, an offset map."""
+
+    __slots__ = ("text", "offsets")
+
+    def __init__(self, line):
+        self.text = line.casefold()
+        self.offsets = None
+        if len(self.text) != len(line):
+            self.offsets = [
+                index for index, character in enumerate(line) for _ in character.casefold()
+            ]
+
+
+def _line_snippet(lines, match, focus_terms, max_snippet_chars, folded=None):
     """Return a line's snippet centered on focus_terms and the terms it shows."""
     index, line_terms = match
     line = lines[index]
     if len(line) <= max_snippet_chars:
         return ContextSnippet(index + 1, line), line_terms
-    text = _snippet_window(line, line.casefold(), focus_terms, max_snippet_chars)
+    folded = folded or _FoldedLine(line)
+    text = _snippet_window(line, folded.text, focus_terms, max_snippet_chars, folded.offsets)
     folded_text = text.casefold()
     return ContextSnippet(index + 1, text), frozenset(term for term in line_terms if term in folded_text)
 
@@ -115,7 +141,7 @@ def _cover_terms(matching, terms, max_snippets, snippet):
         position, item, shown = best
         chosen[position] = item
         covered |= shown
-    return chosen
+    return chosen, covered
 
 
 def _best_uncovered_snippet(matching, terms, covered, chosen, lines_with_term, snippet):
@@ -209,7 +235,7 @@ def context_response_to_dict(response):
     }
 
 
-def _snippet_window(line, folded_line, terms, max_snippet_chars):
+def _snippet_window(line, folded_line, terms, max_snippet_chars, offsets=None):
     if len(line) <= max_snippet_chars:
         return line
     occurrences = [
@@ -218,19 +244,14 @@ def _snippet_window(line, folded_line, terms, max_snippet_chars):
         if folded_line.find(term) >= 0
     ]
     first_match, term = min(occurrences, key=lambda item: item[0])
+    term_length = len(term)
     if len(folded_line) != len(line):
-        first_match = _original_offset(line, first_match)
-    leading_context = max(0, max_snippet_chars - len(term)) // 2
+        # Casefolding changed the length ("ß" -> "ss"): map the match back to the line.
+        offsets = offsets or _FoldedLine(line).offsets
+        last_match = offsets[first_match + len(term) - 1]
+        first_match = offsets[first_match]
+        term_length = last_match - first_match + 1
+    leading_context = max(0, max_snippet_chars - term_length) // 2
     start = max(0, first_match - leading_context)
     start = min(start, len(line) - max_snippet_chars)
     return line[start:start + max_snippet_chars]
-
-
-def _original_offset(line, folded_offset):
-    """Map an offset in line.casefold() back to line when folding changed its length."""
-    folded_length = 0
-    for index, character in enumerate(line):
-        folded_length += len(character.casefold())
-        if folded_length > folded_offset:
-            return index
-    return len(line)
