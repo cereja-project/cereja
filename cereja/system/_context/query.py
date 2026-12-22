@@ -93,7 +93,7 @@ def _select_snippets(lines, matching, terms, max_snippets, max_snippet_chars):
 
     first = [snippet(position, terms) for position in range(min(max_snippets, len(matching)))]
     first_shown = frozenset().union(*(shown for _, shown in first))
-    if len(matching) <= max_snippets or first_shown >= frozenset(terms):
+    if first_shown >= frozenset(terms):
         return tuple(item for item, _ in first)
     chosen, covered = _cover_terms(matching, terms, max_snippets, snippet)
     for position in range(len(matching)):

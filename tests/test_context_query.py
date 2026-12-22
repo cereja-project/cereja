@@ -97,6 +97,13 @@ class ContextQueryTest(unittest.TestCase):
         self.assertEqual(snippets[0], ContextSnippet(1, long_line[-40:]))
         self.assertTrue(truncated)
 
+    def test_snippet_coverage_recenters_long_lines_within_the_budget(self):
+        snippets, truncated = extract_snippets(
+            "mode" + "x" * 100 + "rt\nfoo mode\n", ("mode", "rt"), 2, 20,
+        )
+        self.assertEqual(snippets, (ContextSnippet(1, "x" * 18 + "rt"), ContextSnippet(2, "foo mode")))
+        self.assertTrue(truncated)
+
     def test_snippet_window_maps_casefold_offsets_back_to_the_line(self):
         long_line = "\u00df" * 30 + "render_target" + "x" * 100
         snippets, _ = extract_snippets(
