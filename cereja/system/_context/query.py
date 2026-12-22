@@ -55,21 +55,57 @@ def build_search_candidate(
 
 
 def extract_snippets(text, terms, max_snippets, max_snippet_chars):
-    """Return bounded snippets and whether content was omitted."""
+    """Return bounded snippets and whether content was omitted.
+
+    The first matching lines are kept unless they leave a query term out of
+    the preview. In that case lines that add uncovered terms are chosen first,
+    the remaining slots take the earliest other matches, and the snippets are
+    returned in source order.
+    """
     matching = []
     characters_truncated = False
     for line_number, line in enumerate(text.splitlines(), start=1):
         folded_line = line.casefold()
-        if any(term in folded_line for term in terms):
-            matching.append(ContextSnippet(
+        line_terms = frozenset(term for term in terms if term in folded_line)
+        if line_terms:
+            matching.append((line_number, line, folded_line, line_terms))
+            characters_truncated = characters_truncated or len(line) > max_snippet_chars
+    selected = _select_snippet_lines(matching, frozenset(terms), max_snippets)
+    return (
+        tuple(
+            ContextSnippet(
                 line_number,
                 _snippet_window(line, folded_line, terms, max_snippet_chars),
-            ))
-            characters_truncated = characters_truncated or len(line) > max_snippet_chars
-    return (
-        tuple(matching[:max_snippets]),
+            )
+            for line_number, line, folded_line, _ in selected
+        ),
         len(matching) > max_snippets or characters_truncated,
     )
+
+
+def _select_snippet_lines(matching, terms, max_snippets):
+    """Pick up to max_snippets matching lines, covering every term if possible."""
+    first = matching[:max_snippets]
+    if len(matching) <= max_snippets or frozenset().union(
+            *(line_terms for *_, line_terms in first)) >= terms:
+        return first
+    chosen = set()
+    covered = frozenset()
+    while len(chosen) < max_snippets and not covered >= terms:
+        best_index, best_gain = None, 0
+        for index, (*_, line_terms) in enumerate(matching):
+            gain = len(line_terms - covered)
+            if gain > best_gain and index not in chosen:
+                best_index, best_gain = index, gain
+        if best_index is None:
+            break
+        chosen.add(best_index)
+        covered |= matching[best_index][3]
+    for index in range(len(matching)):
+        if len(chosen) >= max_snippets:
+            break
+        chosen.add(index)
+    return [matching[index] for index in sorted(chosen)]
 
 
 def finalize_response(

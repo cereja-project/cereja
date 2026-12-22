@@ -1,7 +1,11 @@
 import unittest
 
 from cereja.system._context.models import ContextResult, ContextSnippet, SkippedFile
-from cereja.system._context.query import build_search_result, finalize_response
+from cereja.system._context.query import (
+    build_search_result,
+    extract_snippets,
+    finalize_response,
+)
 
 
 class ContextQueryTest(unittest.TestCase):
@@ -34,6 +38,59 @@ class ContextQueryTest(unittest.TestCase):
             max_snippet_chars=40,
         )
         self.assertIsNone(result)
+        self.assertFalse(truncated)
+
+    def test_snippets_cover_a_term_hidden_by_repeated_matches(self):
+        snippets, truncated = extract_snippets(
+            "MODE = 1\nMODE = 2\nRENDER_TARGET = 1\n", ("mode", "render_target"), 2, 160,
+        )
+        self.assertEqual([snippet.line for snippet in snippets], [1, 3])
+        self.assertTrue(truncated)
+
+    def test_snippets_keep_first_lines_when_they_cover_every_term(self):
+        # Negative control: a preview that already shows every term is unchanged,
+        # even when a later line holds both terms at once.
+        snippets, truncated = extract_snippets(
+            "alpha 1\nbeta 1\nalpha beta\n", ("alpha", "beta"), 2, 160,
+        )
+        self.assertEqual(snippets, (ContextSnippet(1, "alpha 1"), ContextSnippet(2, "beta 1")))
+        self.assertTrue(truncated)
+
+    def test_snippets_prefer_a_line_with_several_uncovered_terms(self):
+        snippets, _ = extract_snippets(
+            "alpha 1\nalpha 2\nbeta 1\ngamma 1\nbeta gamma\n",
+            ("alpha", "beta", "gamma"), 2, 160,
+        )
+        self.assertEqual([snippet.line for snippet in snippets], [1, 5])
+
+    def test_snippets_fill_free_slots_with_earliest_matches_in_source_order(self):
+        snippets, _ = extract_snippets(
+            "MODE 1\nMODE 2\nMODE 3\nTARGET 1\n", ("mode", "target"), 3, 160,
+        )
+        self.assertEqual([snippet.line for snippet in snippets], [1, 2, 4])
+
+    def test_snippets_cover_as_many_terms_as_the_budget_allows(self):
+        snippets, truncated = extract_snippets(
+            "a1\na2\nb1\nc1\n", ("a", "b", "c"), 2, 160,
+        )
+        self.assertEqual([snippet.line for snippet in snippets], [1, 3])
+        self.assertTrue(truncated)
+
+    def test_snippet_coverage_folds_case_and_crops_long_lines_around_the_term(self):
+        long_line = "x" * 300 + "Render_Target" + "y" * 300
+        snippets, truncated = extract_snippets(
+            "Mode 1\nMODE 2\n" + long_line + "\n", ("mode", "render_target"), 2, 40,
+        )
+        self.assertEqual([snippet.line for snippet in snippets], [1, 3])
+        self.assertIn("Render_Target", snippets[1].text)
+        self.assertEqual(len(snippets[1].text), 40)
+        self.assertTrue(truncated)
+
+    def test_snippets_within_budget_are_all_returned_without_truncation(self):
+        snippets, truncated = extract_snippets(
+            "MODE 1\nTARGET 1\n", ("mode", "target"), 2, 160,
+        )
+        self.assertEqual([snippet.line for snippet in snippets], [1, 2])
         self.assertFalse(truncated)
 
     def test_finalize_response_sorts_and_bounds_results_and_skipped(self):
