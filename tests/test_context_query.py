@@ -86,6 +86,25 @@ class ContextQueryTest(unittest.TestCase):
         self.assertEqual(len(snippets[1].text), 40)
         self.assertTrue(truncated)
 
+    def test_snippet_coverage_counts_only_terms_visible_after_cropping(self):
+        long_line = "mode" + "x" * 300 + "render_target"
+        snippets, truncated = extract_snippets(
+            long_line + "\nmode 2\nmode 3\n", ("mode", "render_target"), 2, 40,
+        )
+        texts = " ".join(snippet.text for snippet in snippets)
+        self.assertIn("mode", texts)
+        self.assertIn("render_target", texts)
+        self.assertEqual(snippets[0], ContextSnippet(1, long_line[-40:]))
+        self.assertTrue(truncated)
+
+    def test_snippet_window_maps_casefold_offsets_back_to_the_line(self):
+        long_line = "\u00df" * 30 + "render_target" + "x" * 100
+        snippets, _ = extract_snippets(
+            "mode 1\n" + long_line + "\n", ("mode", "render_target"), 2, 20,
+        )
+        self.assertIn("render_target", snippets[1].text)
+        self.assertEqual(len(snippets[1].text), 20)
+
     def test_snippets_within_budget_are_all_returned_without_truncation(self):
         snippets, truncated = extract_snippets(
             "MODE 1\nTARGET 1\n", ("mode", "target"), 2, 160,
