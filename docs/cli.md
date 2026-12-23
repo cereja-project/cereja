@@ -76,3 +76,15 @@ cereja system --help
 ```
 
 See [System information](guides/system-info.md) for supported checks, output formats, and platform limits.
+
+## Windows Explorer menu
+
+```sh
+cereja system menu install    # add the Cereja menu for the current user
+cereja system menu status     # check that every item is present and points to this Python
+cereja system menu uninstall  # remove it
+```
+
+The menu adds a **Cereja** entry to the right-click menu: Compress, Compress and encrypt and Encrypt for files; Compress and Compress and encrypt for folders; Decompress for `.cjz`; Decrypt for `.enc`. It writes only under `HKEY_CURRENT_USER\Software\Classes`, needs no administrator rights and calls the Python that ran `install`.
+
+`pip install` cannot run code, so run `install` once after installing Cereja, and again if that Python moves. Items never overwrite existing output; when a command fails, its window stays open to show the error. On Windows 11 the entry appears under **Show more options** unless the classic menu is enabled. `status` exits with code 1 when an item is missing or stale. Every action also lists entries left by older hand-made menus without changing them; the machine-wide (`HKLM`) ones need an administrator to remove.

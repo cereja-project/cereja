@@ -1,4 +1,4 @@
-"""System information command backed by :mod:`cereja.system.hardware`."""
+"""System command: hardware information and the Windows Explorer menu."""
 
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ from cereja.system.hardware.formatting import render
 def create_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cereja system",
-        description="Inspect operating system and hardware information.",
+        description="Inspect operating system and hardware information, "
+                    "or manage the Cereja menu in Windows Explorer.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     info_parser = commands.add_parser("info", help="Show system information.")
@@ -33,7 +34,38 @@ def create_parser() -> argparse.ArgumentParser:
         "--section", action="append", choices=sorted(hardware.SECTIONS),
         help="Collect only one section; repeatable.",
     )
+    menu_parser = commands.add_parser(
+        "menu",
+        help="Manage the Cereja menu in Windows Explorer (current user).",
+        description="Add, remove or check the Cereja entries in the Windows Explorer "
+                    "right-click menu. Uses the current user's registry; no administrator "
+                    "rights are needed.",
+    )
+    menu_parser.add_argument("action", choices=("install", "uninstall", "status"))
     return parser
+
+
+def _menu(action: str) -> int:
+    from cereja.system._windows import shell_menu
+
+    code = 0
+    if action == "install":
+        shell_menu.install()
+        print("Cereja menu installed for the current user.")
+    elif action == "uninstall":
+        removed = shell_menu.uninstall()
+        print("Cereja menu removed." if removed else "Cereja menu was not installed.")
+    else:
+        problems = shell_menu.status()
+        for problem in problems:
+            print(problem)
+        if problems:
+            code = 1
+        else:
+            print("Cereja menu is installed and up to date.")
+    for note in shell_menu.legacy_entries():
+        print(note)
+    return code
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -41,7 +73,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
-        return int(exc.code)
+        return exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+
+    if args.command == "menu":
+        try:
+            return _menu(args.action)
+        except (RuntimeError, ValueError, OSError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
 
     try:
         result = hardware.info(
