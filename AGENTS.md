@@ -18,7 +18,7 @@ Search before broad reading. Expand context only when the evidence requires it.
 * Do not use the persistent context cache for routine exploration. It writes per-user state and does not itself reduce returned context.
 * Stop expanding context once the responsible implementation, affected contracts, and verification path are known.
 
-Do not browse `.agents/` to discover guidance. Let skill metadata determine relevance. If a skill is selected, load only the references required for the task.
+Do not browse `.agents/` to discover guidance. Tools that load skills choose them by metadata; the triggers below name the skill for tools that do not. When a skill applies, load only the references required for the task.
 
 ## Repository contracts
 
@@ -32,6 +32,7 @@ Preserve these unless changing them is explicit in the task:
 * Do not add or widen public exports incidentally.
 * Do not weaken established safe defaults such as TLS verification, sensitive-data redaction or non-persistence, opt-in sensitive identifiers, overwrite protection, atomic publication, or non-execution of untrusted content.
 * Keep changes scoped to the requested behavior. Do not perform unrelated cleanup or create transient planning artifacts unless requested.
+* Base pull requests on `develop`. `master` accepts pull requests only from `develop` (`.github/workflows/check-pr-branch.yml`).
 
 ## Load task-specific context only when triggered
 
@@ -69,6 +70,10 @@ Do not load unrelated command implementations.
 For context behavior, start with the specific implementation under `cereja/system/_context/` and its focused tests.
 
 Read `cereja/commands/context.py` for CLI behavior and `docs/guides/context-cache.md` when the user-facing or persistence contract is involved.
+
+### Stateful I/O
+
+When correctness depends on resource ownership, cleanup, cancellation, timeouts, connection pooling, worker shutdown, SQLite transactions, or atomic file publication (mainly `cereja/http/`, `cereja/transfers/`, the context cache, and `cereja/concurrently/`), read `.agents/skills/cereja-stateful-io/SKILL.md` and only the references it points to for the affected mechanism.
 
 ### Security-sensitive behavior
 
