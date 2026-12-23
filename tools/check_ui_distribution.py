@@ -30,7 +30,10 @@ from unittest.mock import patch
 expected = json.loads(sys.argv[1])
 assert sorted(d.metadata['Name'].lower() for d in metadata.distributions()) == ['cereja']
 dist = metadata.distribution('cereja')
-assert not dist.requires, dist.requires
+assert dist.metadata.get_all('Provides-Extra') == ['crypto']
+assert [''.join(item.lower().split()).replace("'", '"') for item in dist.requires or []] == [
+    'pynacl>=1.6.2;extra=="crypto"'
+], dist.requires
 assert dist.metadata['Requires-Python'] == '>=3.11'
 before = set(threading.enumerate())
 targets = [(threading.Thread, 'start'), (signal, 'signal'),
@@ -184,7 +187,7 @@ with tempfile.TemporaryDirectory() as directory:
     file_archive(source, root / 'source.cjz')
     file_archive(root / 'source.cjz', root / 'restored.txt', extract=True)
     assert (root / 'restored.txt').read_bytes() == b'installed fixture'
-print(json.dumps({'installed_only': ['cereja'], 'requires_dist': [],
+print(json.dumps({'installed_only': ['cereja'], 'requires_dist': dist.requires,
     'unicode_version': text.UNICODE_VERSION, 'imports_silent_and_guarded': True,
     'legacy_isolated': True, 'examples_passed': True, 'large_files_ui_passed': True,
     'tui_legacy_imports_preserve_identity': True,

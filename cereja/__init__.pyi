@@ -18,6 +18,7 @@ import cereja.mltools.data as data
 import cereja.date as date
 import cereja.utils.decorators as decorators
 import cereja.display as display
+import cereja.hashtools.encrypted_files as encrypted_files
 import cereja.experimental as experimental
 import cereja.file as file
 import cereja.geolinear as geolinear

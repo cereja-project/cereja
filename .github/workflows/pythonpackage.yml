@@ -24,7 +24,9 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
     - name: Check crypto using only the standard library
-      run: python -S -m unittest tests.testcrypto tests.test_crypto_safety -v
+      run: python -S -m unittest tests.testcrypto tests.test_crypto_safety tests.test_encrypted_files.ImportTests -v
+    - name: Install the optional encryption provider
+      run: python -m pip install ".[crypto]"
     - name: Lint with flake8
       run: |
         pip install flake8
@@ -60,6 +62,11 @@ jobs:
       run: python -m unittest tests.system_info.test_smoke -v
     - name: Verify static export declarations
       run: python tools/generate_export_stubs.py --check
+    - name: Exercise authenticated ranges with the optional provider
+      run: |
+        python -m pip install ".[crypto]"
+        python -m unittest tests.test_encrypted_files -v
+        python -I examples/encrypted_video.py
 
   distribution:
     name: Distribution and API tooling

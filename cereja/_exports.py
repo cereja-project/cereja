@@ -79,6 +79,7 @@ EXPORTS = {
     "cereja.display": _objects("cereja.display._display", "Progress State console"),
     "cereja.date": _objects("cereja.date._datetime", "AmbiguousDateFormatError DateTime"),
     "cereja.hashtools": {
+        **_modules("cereja.hashtools", "encrypted_files"),
         **_objects("cereja.hashtools._hash", "base64_decode base64_encode is_base64 md5 random_hash"),
         **_objects("cereja.hashtools._crypto", "CryptoError decrypt decrypt_file encrypt encrypt_file generate_key"),
         **_objects("cereja.hashtools._compress", """
