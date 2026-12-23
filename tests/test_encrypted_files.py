@@ -162,6 +162,14 @@ class RangeTests(unittest.TestCase):
                 out.finalize()
         self.assert_old_only()
 
+    def test_cleanup_error_is_sanitized(self):
+        self.path.write_bytes(b"old")
+        with patch.object(os, "unlink", side_effect=OSError(5, "private-path")):
+            with self.assertRaises(ef.StorageError) as caught, self.writer(overwrite=True) as out:
+                out.cancel()
+        self.assertNotIn("private-path", str(caught.exception))
+        self.assertEqual(self.path.read_bytes(), b"old")
+
     def test_publication_race_and_aliases(self):
         with self.assertRaises(ef.StorageError), self.writer() as out:
             self.path.write_bytes(b"old")

@@ -1,7 +1,7 @@
 """Authenticated range files and separate password envelopes. See the v1 format guide."""
 
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 import os
@@ -286,23 +286,31 @@ def writer(path: str | os.PathLike, key: bytes, context: Context, *,
     if type(overwrite) is not bool:
         raise TypeError('overwrite must be bool')
     destination = Path(path).absolute()
-    with suppress(_Cancelled), ExitStack() as publication:
-        with _storage():
-            _destination(destination, overwrite)
-            stream = publication.enter_context(atomic_open(destination, overwrite=overwrite))
+    caller_error = None
+    try:
+        _destination(destination, overwrite)
+        with atomic_open(destination, overwrite=overwrite) as stream:
             sink = Writer(stream, key, context._aad(_FILE), expected_size)
-        try:
-            yield sink
-            with _storage():
+            try:
+                try:
+                    yield sink
+                except OSError as error:
+                    caller_error = error
+                    raise
                 if sink._state == "cancelled":
                     raise _Cancelled
                 _destination(destination, overwrite)
                 sink._commit()
-                publication.close()
-        finally:
-            sink._state = "closed"
-            sink._buffer.clear()
-            sink._key = None
+            finally:
+                sink._state = "closed"
+                sink._buffer.clear()
+                sink._key = None
+    except _Cancelled:
+        pass
+    except OSError as error:
+        if error is caller_error:
+            raise
+        raise StorageError("Encrypted file operation failed") from None
 
 
 def _read(stream, count):

@@ -2,7 +2,7 @@
 
 __all__: tuple[str, ...]
 
-import cereja.utils.typography.converters as converters
+from cereja.utils.typography import converters as converters
 from cereja.utils.typography._typography import (
     Typography as Typography,
 )

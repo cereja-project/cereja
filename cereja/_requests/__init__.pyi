@@ -2,4 +2,4 @@
 
 __all__: tuple[str, ...]
 
-import cereja._requests.request as request
+from cereja._requests import request as request
