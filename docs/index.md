@@ -31,6 +31,7 @@ guides/files-and-paths
 guides/file-sizes
 guides/http
 guides/compression-and-encryption
+guides/encrypted-files
 guides/bounded-archives
 guides/repository-traversal
 guides/context-cache

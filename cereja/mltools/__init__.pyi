@@ -2,10 +2,10 @@
 
 __all__: tuple[str, ...]
 
-import cereja.mltools.data as data
-import cereja.mltools.pln as pln
-import cereja.mltools.preprocess as preprocess
-import cereja.mltools.split_data as split_data
+from cereja.mltools import data as data
+from cereja.mltools import pln as pln
+from cereja.mltools import preprocess as preprocess
+from cereja.mltools import split_data as split_data
 from cereja.mltools.data import (
     ConnectValues as ConnectValues,
     DataGenerator as DataGenerator,

@@ -4,8 +4,8 @@ import sys
 
 __all__: tuple[str, ...]
 
-import cereja.system.commons as commons
-import cereja.system.unicode as unicode
+from cereja.system import commons as commons
+from cereja.system import unicode as unicode
 from cereja.system._context.cache import (
     clear_context_cache as clear_context_cache,
     get_context_cache_info as get_context_cache_info,

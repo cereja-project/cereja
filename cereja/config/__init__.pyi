@@ -2,8 +2,8 @@
 
 __all__: tuple[str, ...]
 
-import cereja.config.cj_types as cj_types
-import cereja.config.conf as conf
+from cereja.config import cj_types as cj_types
+from cereja.config import conf as conf
 from cereja.config._constants import (
     DATA_UNIT_MAP as DATA_UNIT_MAP,
     ENG_CONTRACTIONS as ENG_CONTRACTIONS,

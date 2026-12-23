@@ -55,6 +55,31 @@ class ContextSearchTest(unittest.TestCase):
             self.assertEqual(response.results[0].snippets[0].line, 1)
             self.assertTrue(response.truncated)
 
+    def test_snippets_show_every_query_term_with_and_without_cache(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "project"
+            root.mkdir()
+            (root / "config.py").write_text(
+                'MODE = 1\nMODE = 2\nRENDER_TARGET = "screen"\n', encoding="utf-8"
+            )
+            with patch(
+                "cereja.system._context.cache.default_cache_path",
+                return_value=Path(temp_dir) / "cache.sqlite3",
+            ):
+                responses = [
+                    search_text_context(
+                        [root], "MODE RENDER_TARGET",
+                        max_results=1, max_snippets=2, max_snippet_chars=160, cache=cache,
+                    )
+                    for cache in (False, True, True)
+                ]
+        direct = responses[0]
+        self.assertEqual(direct.results[0].match_count, 3)
+        self.assertEqual([snippet.line for snippet in direct.results[0].snippets], [1, 3])
+        self.assertTrue(direct.truncated)
+        self.assertEqual(responses[1], direct)
+        self.assertEqual(responses[2], direct)
+
     def test_scores_filename_hits_then_occurrences_and_path(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

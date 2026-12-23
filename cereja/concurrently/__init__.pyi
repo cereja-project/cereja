@@ -2,7 +2,7 @@
 
 __all__: tuple[str, ...]
 
-import cereja.concurrently.process as process
+from cereja.concurrently import process as process
 from cereja.concurrently._concurrence import (
     TaskList as TaskList,
     AsyncToSync as async_to_sync,

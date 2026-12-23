@@ -1,10 +1,15 @@
 name: Python package
 
+# Windows and macOS run only on the release lane: pull requests into master,
+# pushes to master and manual runs. Pull requests into develop test Linux only.
+# Run this workflow by hand on a branch to get the full matrix before a release
+# or for a change that depends on the operating system.
 on:
   push:
     branches: [master]
   pull_request:
     branches: [master, develop]
+  workflow_dispatch:
 
 jobs:
   build:
@@ -15,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ['3.11', '3.12', '3.13', '3.14']
-        os: [ubuntu-latest, windows-latest]
+        os: ${{ fromJSON((github.base_ref == 'master' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
 
     steps:
     - uses: actions/checkout@v4
@@ -24,7 +29,9 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
     - name: Check crypto using only the standard library
-      run: python -S -m unittest tests.testcrypto tests.test_crypto_safety -v
+      run: python -S -m unittest tests.testcrypto tests.test_crypto_safety tests.test_encrypted_files.ImportTests -v
+    - name: Install the optional encryption provider
+      run: python -m pip install ".[crypto]"
     - name: Lint with flake8
       run: |
         pip install flake8
@@ -42,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON((github.base_ref == 'master' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
     env:
       PYTHONIOENCODING: utf-8
     steps:
@@ -60,6 +67,11 @@ jobs:
       run: python -m unittest tests.system_info.test_smoke -v
     - name: Verify static export declarations
       run: python tools/generate_export_stubs.py --check
+    - name: Exercise authenticated ranges with the optional provider
+      run: |
+        python -m pip install ".[crypto]"
+        python -m unittest tests.test_encrypted_files tests.test_zip_cli -v
+        python -I examples/encrypted_video.py
 
   distribution:
     name: Distribution and API tooling
@@ -99,8 +111,7 @@ jobs:
         assert not missing, missing
         print('Public Path, FileIO and TaskList documentation is present.')
         PY
-    - name: Preserve the validated distributions for publication
-      if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    - name: Preserve distributions for installed consumer checks and publication
       uses: actions/upload-artifact@v4
       with:
         name: python-distributions-${{ github.run_attempt }}
@@ -109,3 +120,41 @@ jobs:
           dist/*.tar.gz
         if-no-files-found: error
         retention-days: 30
+
+  installed:
+    name: build (${{ matrix.python-version }})
+    needs: [build, imports, distribution]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12', '3.13', '3.14']
+    steps:
+    - name: Require successful platform, import and distribution checks
+      if: needs.build.result != 'success' || needs.imports.result != 'success' || needs.distribution.result != 'success'
+      run: exit 1
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python-version }}
+    - uses: actions/download-artifact@v4
+      with:
+        pattern: python-distributions-*
+        path: ${{ runner.temp }}/packages
+    - name: Exercise wheel and sdist in clean environments outside the checkout
+      shell: bash
+      run: |
+        cd "$RUNNER_TEMP"
+        latest=$(find packages -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+        test -n "$latest"
+        for package in "$latest"/*.whl "$latest"/*.tar.gz; do
+          test -f "$package"
+          python -m venv "$package-env"
+          py="$package-env/bin/python"
+          "$py" -m pip install --no-deps "$package"
+          "$py" -I -c "from cereja import encrypted_files; import importlib.util; assert importlib.util.find_spec('nacl') is None"
+          "$py" -m pip install "$package[crypto]"
+          "$py" -m pip check
+          "$py" -I "$GITHUB_WORKSPACE/examples/encrypted_video.py"
+        done
