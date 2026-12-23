@@ -146,6 +146,7 @@ class MenuSpecTest(unittest.TestCase):
     def test_pythonw_is_replaced_by_console_python(self):
         self.assertEqual(shell_menu.console_interpreter("C:\\Py\\pythonw.exe"), "C:\\Py\\python.exe")
         self.assertEqual(shell_menu.console_interpreter("C:\\Py\\python.exe"), "C:\\Py\\python.exe")
+        self.assertEqual(shell_menu.console_interpreter("C:\\Py\\pythonw3.11.exe"), "C:\\Py\\python3.11.exe")
 
 
 class MenuRegistryTest(unittest.TestCase):
@@ -271,6 +272,22 @@ class MenuRegistryTest(unittest.TestCase):
         self.assertIn("Software\\Classes\\*\\shell\\Other\\command", remaining)
         self.assertIn("Software\\Classes\\Directory\\shell\\Other", remaining)
         self.assertFalse(shell_menu.uninstall(registry=self.registry))
+
+    def test_delete_tree_ends_when_a_child_vanishes(self):
+        self.install()
+        original = self.registry.OpenKey
+        store = "Software\\Classes\\Cereja.ShellMenu\\files\\shell\\encrypt"
+
+        def racing(root, path, *args):
+            if path.lower() == store.lower():
+                self.registry.OpenKey = original
+                shell_menu._delete_tree(self.registry, root, path)  # another process removes it
+                raise FileNotFoundError(path)
+            return original(root, path, *args)
+
+        self.registry.OpenKey = racing
+        self.assertTrue(shell_menu.uninstall(registry=self.registry))
+        self.assertFalse([path for path in self.registry.paths("HKCU") if "Cereja" in path])
 
     def test_non_windows_without_registry_is_a_clear_error(self):
         if os.name == "nt":

@@ -97,8 +97,8 @@ def console_interpreter(executable: Optional[str] = None) -> str:
     if not executable:
         raise RuntimeError("Cannot determine the Python interpreter")
     folder, name = ntpath.split(executable)
-    if name.lower() == "pythonw.exe":
-        return ntpath.join(folder, "python.exe")
+    if name.lower().startswith("pythonw") and name.lower().endswith(".exe"):
+        return ntpath.join(folder, "python" + name[len("pythonw"):])
     return executable
 
 
@@ -157,12 +157,14 @@ def _delete_tree(registry, root, path: str) -> bool:
     except FileNotFoundError:
         return False
     with key:
+        children = []
         while True:
             try:
-                child = registry.EnumKey(key, 0)
+                children.append(registry.EnumKey(key, len(children)))
             except OSError:
                 break
-            _delete_tree(registry, root, f"{path}\\{child}")
+    for child in children:
+        _delete_tree(registry, root, f"{path}\\{child}")
     registry.DeleteKey(root, path)
     return True
 
