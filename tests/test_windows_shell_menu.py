@@ -113,11 +113,12 @@ class MenuSpecTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown command"):
             shell_menu.validate_actions((stale,))
 
-    def test_validation_rejects_unknown_option(self):
+    def test_validation_rejects_unknown_option_quietly(self):
         stale = MenuTarget("files", "*", (MenuAction("encrypt", "Encrypt", "encrypt", ("--recursive",)),))
-        with self.assertRaisesRegex(ValueError, "invalid arguments"):
-            with redirect_stderr(io.StringIO()):
-                shell_menu.validate_actions((stale,))
+        stderr = io.StringIO()
+        with self.assertRaisesRegex(ValueError, "invalid arguments"), redirect_stderr(stderr):
+            shell_menu.validate_actions((stale,))
+        self.assertEqual(stderr.getvalue(), "")
 
     def test_files_offer_encrypt_and_encrypted_archives_offer_decrypt(self):
         by_name = {target.name: target for target in shell_menu.TARGETS}
@@ -188,7 +189,7 @@ class MenuRegistryTest(unittest.TestCase):
     def test_status_detects_a_moved_interpreter(self):
         shell_menu.install(registry=self.registry, interpreter="C:\\Old\\python.exe")
         problems = shell_menu.status(registry=self.registry, interpreter=INTERPRETER, exists=lambda path: False)
-        self.assertIn("Interpreter not found: C:\\Old\\python.exe", problems)
+        self.assertEqual(problems.count("Interpreter not found: C:\\Old\\python.exe"), 1, problems)
 
     def test_status_detects_unexpected_items(self):
         self.install()
@@ -255,6 +256,11 @@ class MenuRegistryTest(unittest.TestCase):
         self.registry.add("HKCU", "Software\\Classes\\*\\shell\\CerejaMenu.files", muiverb="Old")
         self.install()
         self.assertEqual(shell_menu.status(registry=self.registry, interpreter=INTERPRETER), [])
+
+    def test_single_item_targets_leave_no_store_keys(self):
+        self.registry.add("HKCU", "Software\\Classes\\Cereja.ShellMenu\\enc\\shell\\decrypt\\command")
+        self.install()
+        self.assertFalse([path for path in self.registry.paths("HKCU") if "Cereja.ShellMenu\\enc" in path])
 
     def test_install_replaces_previous_menu(self):
         shell_menu.install(registry=self.registry, interpreter="C:\\Old\\python.exe")
