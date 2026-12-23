@@ -1,0 +1,21 @@
+name: macOS package checks
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  imports:
+    name: Import contracts (macos-latest)
+    runs-on: macos-latest
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+    - uses: actions/checkout@v4
+    - uses: ./.github/actions/check-imports
