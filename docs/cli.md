@@ -34,7 +34,7 @@ cereja context search --root . --query "FileIO" --extension py
 cereja context list --root . --max-results 20
 ```
 
-Searches UTF-8 files under explicit roots without modifying them. `list` inventories matching paths without returning file content. The [cache guide](guides/context-cache.md) explains opt-in persistence and limits.
+Searches UTF-8 files under explicit roots without modifying them. Each result shows up to `--max-snippets` matching lines. When the first matches leave a query term out and other lines can show more of the terms, those lines are chosen instead (best effort); snippets stay in file order. `list` inventories matching paths without returning file content. The [cache guide](guides/context-cache.md) explains opt-in persistence and limits.
 
 ## HTTP and downloads
 
