@@ -53,8 +53,17 @@ class FakeRegistry:
             raise FileNotFoundError(path)
         return _Key(self, root, path)
 
+    fail_after = None
+
     def SetValueEx(self, key, name, reserved, kind, value):
+        if self.fail_after is not None:
+            if self.fail_after == 0:
+                raise PermissionError("blocked")
+            self.fail_after -= 1
         self.keys[(key.root, self._norm(key.path))][1][name] = value
+
+    def DeleteValue(self, key, name):
+        del self.keys[(key.root, self._norm(key.path))][1][name]
 
     def _children(self, key):
         prefix = self._norm(key.path) + "\\"
@@ -127,7 +136,7 @@ class MenuSpecTest(unittest.TestCase):
         line = shell_menu.command_line(shell_menu.COMPRESS_ENCRYPT, "C:\\Program Files\\Python\\python.exe")
         self.assertEqual(
             line,
-            '"C:\\Program Files\\Python\\python.exe" -m cereja.system._windows.shell_menu '
+            '"C:\\Program Files\\Python\\python.exe" -P -m cereja.system._windows.shell_menu '
             'compress --encrypt "%1"',
         )
 
@@ -148,7 +157,7 @@ class MenuRegistryTest(unittest.TestCase):
         files = self.registry.values("HKCU", "Software\\Classes\\*\\shell\\CerejaMenu")
         self.assertEqual(files, {"MUIVerb": "Cereja", "ExtendedSubCommandsKey": "Cereja.ShellMenu\\files"})
         command = self.registry.values("HKCU", "Software\\Classes\\Cereja.ShellMenu\\files\\shell\\encrypt\\command")
-        self.assertEqual(command[""], f'"{INTERPRETER}" -m cereja.system._windows.shell_menu encrypt "%1"')
+        self.assertEqual(command[""], f'"{INTERPRETER}" -P -m cereja.system._windows.shell_menu encrypt "%1"')
         enc = self.registry.values("HKCU", "Software\\Classes\\SystemFileAssociations\\.enc\\shell\\CerejaMenu")
         self.assertEqual(enc["ExtendedSubCommandsKey"], "Cereja.ShellMenu\\enc")
 
@@ -174,16 +183,49 @@ class MenuRegistryTest(unittest.TestCase):
         problems = shell_menu.status(registry=self.registry, interpreter=INTERPRETER)
         self.assertIn("Unexpected item: Cereja.ShellMenu\\files\\shell\\copy-path", problems)
 
-    def test_status_reports_legacy_machine_entries_without_touching_them(self):
+    def test_legacy_entries_are_reported_in_both_hives_without_touching_them(self):
         self.install()
         self.registry.add("HKLM", "Software\\Classes\\*\\shell\\Cereja", SubCommands="Cereja.Compress")
         self.registry.add("HKLM", shell_menu.LEGACY_COMMAND_STORE + "\\Cereja.Encrypt")
         self.registry.add("HKLM", shell_menu.LEGACY_COMMAND_STORE + "\\Windows.Copy")
-        before = self.registry.paths("HKLM")
-        problems = shell_menu.status(registry=self.registry, interpreter=INTERPRETER)
-        self.assertEqual(len(problems), 2, problems)
-        self.assertTrue(all(problem.startswith("Legacy machine-wide entry") for problem in problems))
-        self.assertEqual(self.registry.paths("HKLM"), before)
+        self.registry.add("HKCU", "Software\\Classes\\.enc\\shell\\Cereja", MUIVerb="Cereja")
+        before = (self.registry.paths("HKLM"), self.registry.paths("HKCU"))
+        notes = shell_menu.legacy_entries(registry=self.registry)
+        self.assertEqual(len(notes), 3, notes)
+        self.assertIn("HKLM\\" + shell_menu.LEGACY_COMMAND_STORE + "\\Cereja.Encrypt", "\n".join(notes))
+        self.assertIn("HKCU\\Software\\Classes\\.enc\\shell\\Cereja", "\n".join(notes))
+        self.assertEqual((self.registry.paths("HKLM"), self.registry.paths("HKCU")), before)
+        # Old entries are reported apart: they do not make the new menu incomplete.
+        self.assertEqual(shell_menu.status(registry=self.registry, interpreter=INTERPRETER), [])
+
+    def test_unreadable_legacy_location_is_a_note_not_an_error(self):
+        original = self.registry.OpenKey
+
+        def locked(root, path, *args):
+            if root == "HKLM":
+                raise PermissionError("Access is denied")
+            return original(root, path, *args)
+
+        self.registry.OpenKey = locked
+        notes = shell_menu.legacy_entries(registry=self.registry)
+        self.assertEqual(notes, ["Could not check old menu entries in HKLM: Access is denied"])
+
+    def test_failed_write_keeps_previous_items(self):
+        shell_menu.install(registry=self.registry, interpreter="C:\\Old\\python.exe")
+        self.registry.fail_after = 3
+        with self.assertRaisesRegex(OSError, "run install again"):
+            self.install()
+        self.registry.fail_after = None
+        for target in shell_menu.TARGETS:
+            for action in target.actions:
+                path = f"Software\\Classes\\Cereja.ShellMenu\\{target.name}\\shell\\{action.key}\\command"
+                self.assertIsNotNone(self.registry.values("HKCU", path), path)
+
+    def test_install_drops_stale_values(self):
+        self.registry.add("HKCU", "Software\\Classes\\*\\shell\\CerejaMenu", SubCommands="Cereja.CopyAsPath")
+        self.install()
+        values = self.registry.values("HKCU", "Software\\Classes\\*\\shell\\CerejaMenu")
+        self.assertNotIn("SubCommands", values)
 
     def test_install_replaces_previous_menu(self):
         shell_menu.install(registry=self.registry, interpreter="C:\\Old\\python.exe")
@@ -225,8 +267,14 @@ class MenuRunnerTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(len(prompts), 1)
 
-    def test_usage_error_and_crash_keep_console_open(self):
-        for effect in (SystemExit(2), RuntimeError("boom")):
+    def test_successful_exit_without_code_closes_without_prompt(self):
+        prompts = []
+        with patch("cereja.entrypoint.main", side_effect=SystemExit(None)):
+            self.assertEqual(shell_menu.run(["x"], prompt=prompts.append), 0)
+        self.assertEqual(prompts, [])
+
+    def test_usage_error_crash_and_ctrl_c_keep_console_open(self):
+        for effect in (SystemExit(2), RuntimeError("boom"), KeyboardInterrupt()):
             prompts = []
             with patch("cereja.entrypoint.main", side_effect=effect), redirect_stderr(io.StringIO()):
                 code = shell_menu.run(["x"], prompt=prompts.append)
@@ -244,20 +292,30 @@ class MenuCliTest(unittest.TestCase):
         return code, stdout.getvalue(), stderr.getvalue()
 
     def test_status_exit_code_follows_problems(self):
-        with patch.object(shell_menu, "status", return_value=[]):
+        with patch.object(shell_menu, "status", return_value=[]), \
+                patch.object(shell_menu, "legacy_entries", return_value=[]):
             self.assertEqual(self.run_cli(["system", "menu", "status"])[0], 0)
-        with patch.object(shell_menu, "status", return_value=["Missing: x"]):
+        with patch.object(shell_menu, "status", return_value=["Missing: x"]), \
+                patch.object(shell_menu, "legacy_entries", return_value=[]):
             code, stdout, _ = self.run_cli(["system", "menu", "status"])
         self.assertEqual(code, 1)
         self.assertIn("Missing: x", stdout)
 
     def test_install_reports_legacy_entries(self):
         with patch.object(shell_menu, "install"), \
-                patch.object(shell_menu, "legacy_entries", return_value=["Legacy machine-wide entry: y"]):
+                patch.object(shell_menu, "legacy_entries", return_value=["Old hand-made menu entry: y"]):
             code, stdout, _ = self.run_cli(["system", "menu", "install"])
         self.assertEqual(code, 0)
         self.assertIn("installed", stdout)
-        self.assertIn("Legacy machine-wide entry: y", stdout)
+        self.assertIn("Old hand-made menu entry: y", stdout)
+
+    def test_status_with_only_legacy_entries_succeeds(self):
+        with patch.object(shell_menu, "status", return_value=[]), \
+                patch.object(shell_menu, "legacy_entries", return_value=["Old hand-made menu entry: y"]):
+            code, stdout, _ = self.run_cli(["system", "menu", "status"])
+        self.assertEqual(code, 0)
+        self.assertIn("up to date", stdout)
+        self.assertIn("Old hand-made menu entry: y", stdout)
 
     def test_errors_are_reported_without_traceback(self):
         with patch.object(shell_menu, "status", side_effect=RuntimeError("Windows only")):
@@ -287,10 +345,10 @@ class RealRegistryTest(unittest.TestCase):
     def test_install_status_uninstall_round_trip(self):
         kwargs = dict(registry=self.winreg, classes=self.classes, interpreter=sys.executable)
         shell_menu.install(**kwargs)
-        self.assertEqual(shell_menu.status(check_legacy=False, **kwargs), [])
+        self.assertEqual(shell_menu.status(**kwargs), [])
         shell_menu._delete_tree(self.winreg, self.winreg.HKEY_CURRENT_USER,
                                 f"{self.classes}\\Cereja.ShellMenu\\files\\shell\\encrypt")
-        self.assertTrue(shell_menu.status(check_legacy=False, **kwargs))
+        self.assertTrue(shell_menu.status(**kwargs))
         self.assertTrue(shell_menu.uninstall(registry=self.winreg, classes=self.classes))
         leftovers = []
         try:

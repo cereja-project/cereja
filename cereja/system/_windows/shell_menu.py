@@ -56,8 +56,9 @@ TARGETS = (
     MenuTarget("enc", "SystemFileAssociations\\.enc", (DECRYPT,)),
 )
 
-# Machine-wide entries written by hand before this command existed. They are
-# reported, never removed: deleting them needs administrator rights.
+# Entries written by hand before this command existed, checked under HKLM and
+# HKCU. They are reported, never removed: they are not this module's keys, and
+# the machine-wide ones need administrator rights.
 LEGACY_KEYS = (
     "Software\\Classes\\*\\shell\\Cereja",
     "Software\\Classes\\Directory\\shell\\Cereja",
@@ -102,7 +103,9 @@ def console_interpreter(executable: Optional[str] = None) -> str:
 
 
 def command_line(action: MenuAction, interpreter: str) -> str:
-    parts = [f'"{interpreter}"', "-m", RUNNER_MODULE, action.command, *action.arguments, '"%1"']
+    # -P: Explorer starts verbs in the selected item's folder, which may be
+    # untrusted (Downloads); never import modules from it.
+    parts = [f'"{interpreter}"', "-P", "-m", RUNNER_MODULE, action.command, *action.arguments, '"%1"']
     return " ".join(parts)
 
 
@@ -201,12 +204,24 @@ def install(*, registry=None, classes: str = CLASSES, interpreter: Optional[str]
     registry = _registry(registry)
     interpreter = console_interpreter(interpreter)
     entries = expected_entries(interpreter, targets)
-    uninstall(registry=registry, classes=classes, targets=targets)
     root = registry.HKEY_CURRENT_USER
-    for path, values in entries.items():
-        with registry.CreateKeyEx(root, f"{classes}\\{path}", 0, registry.KEY_WRITE) as key:
-            for name, value in values.items():
-                registry.SetValueEx(key, name, 0, registry.REG_SZ, value)
+    # Write over the previous menu first and prune afterwards, so a failure
+    # midway leaves the old items in place instead of no menu at all.
+    try:
+        for path, values in entries.items():
+            with registry.CreateKeyEx(root, f"{classes}\\{path}", 0, registry.KEY_WRITE) as key:
+                for name, value in values.items():
+                    registry.SetValueEx(key, name, 0, registry.REG_SZ, value)
+                for name in set(_read_values(registry, root, f"{classes}\\{path}") or {}) - set(values):
+                    registry.DeleteValue(key, name)
+        for target in targets:
+            wanted = {action.key for action in target.actions}
+            shell = f"{classes}\\{STORE_KEY}\\{target.name}\\shell"
+            for extra in _subkeys(registry, root, shell):
+                if extra not in wanted:
+                    _delete_tree(registry, root, f"{shell}\\{extra}")
+    except OSError as exc:
+        raise OSError(f"Could not finish writing the menu ({exc}); run install again") from exc
     return entries
 
 
@@ -219,9 +234,11 @@ def _command_interpreter(command: str) -> Optional[str]:
 
 
 def status(*, registry=None, classes: str = CLASSES, interpreter: Optional[str] = None,
-           targets: Sequence[MenuTarget] = TARGETS, exists=os.path.exists,
-           check_legacy: bool = True) -> list:
-    """Return a list of problems; an empty list means the menu is complete."""
+           targets: Sequence[MenuTarget] = TARGETS, exists=os.path.exists) -> list:
+    """Return problems with this module's menu; empty means it is complete.
+
+    Entries left by older hand-made menus are reported by ``legacy_entries``.
+    """
     registry = _registry(registry)
     root = registry.HKEY_CURRENT_USER
     interpreter = console_interpreter(interpreter)
@@ -244,22 +261,28 @@ def status(*, registry=None, classes: str = CLASSES, interpreter: Optional[str] 
         for extra in _subkeys(registry, root, f"{classes}\\{STORE_KEY}\\{target.name}\\shell"):
             if extra not in wanted:
                 problems.append(f"Unexpected item: {STORE_KEY}\\{target.name}\\shell\\{extra}")
-    if check_legacy:
-        problems.extend(legacy_entries(registry=registry))
     return problems
 
 
 def legacy_entries(*, registry=None) -> list:
-    """Report machine-wide entries left by older, hand-made menus."""
+    """Report entries left by older, hand-made menus. Reading never fails."""
     registry = _registry(registry)
-    machine = registry.HKEY_LOCAL_MACHINE
-    found = [path for path in LEGACY_KEYS if _read_values(registry, machine, path) is not None]
-    found.extend(
-        f"{LEGACY_COMMAND_STORE}\\{name}"
-        for name in _subkeys(registry, machine, LEGACY_COMMAND_STORE)
-        if name.startswith("Cereja.")
-    )
-    return [f"Legacy machine-wide entry (remove as administrator): HKLM\\{path}" for path in found]
+    notes = []
+    for hive, label in ((registry.HKEY_LOCAL_MACHINE, "HKLM"), (registry.HKEY_CURRENT_USER, "HKCU")):
+        try:
+            found = [path for path in LEGACY_KEYS if _read_values(registry, hive, path) is not None]
+            if label == "HKLM":
+                found.extend(
+                    f"{LEGACY_COMMAND_STORE}\\{name}"
+                    for name in _subkeys(registry, hive, LEGACY_COMMAND_STORE)
+                    if name.startswith("Cereja.")
+                )
+        except OSError as exc:
+            notes.append(f"Could not check old menu entries in {label}: {exc}")
+            continue
+        hint = "remove as administrator" if label == "HKLM" else "remove it"
+        notes.extend(f"Old hand-made menu entry ({hint}): {label}\\{path}" for path in found)
+    return notes
 
 
 def run(argv: Optional[Sequence[str]] = None, *, prompt=input) -> int:
@@ -270,7 +293,10 @@ def run(argv: Optional[Sequence[str]] = None, *, prompt=input) -> int:
     try:
         code = main(args)
     except SystemExit as exc:
-        code = exc.code if isinstance(exc.code, int) else 1
+        code = 0 if exc.code is None else exc.code if isinstance(exc.code, int) else 1
+    except KeyboardInterrupt:
+        print("Cancelled.", file=sys.stderr)
+        code = 130
     except Exception as exc:  # Explorer closes the console; show every failure.
         print(f"Error: {exc}", file=sys.stderr)
         code = 1

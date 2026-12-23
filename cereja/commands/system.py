@@ -48,22 +48,24 @@ def create_parser() -> argparse.ArgumentParser:
 def _menu(action: str) -> int:
     from cereja.system._windows import shell_menu
 
+    code = 0
     if action == "install":
         shell_menu.install()
         print("Cereja menu installed for the current user.")
-        problems = shell_menu.legacy_entries()
     elif action == "uninstall":
         removed = shell_menu.uninstall()
         print("Cereja menu removed." if removed else "Cereja menu was not installed.")
-        problems = shell_menu.legacy_entries()
     else:
         problems = shell_menu.status()
-        if not problems:
+        for problem in problems:
+            print(problem)
+        if problems:
+            code = 1
+        else:
             print("Cereja menu is installed and up to date.")
-            return 0
-    for problem in problems:
-        print(problem)
-    return 1 if action == "status" and problems else 0
+    for note in shell_menu.legacy_entries():
+        print(note)
+    return code
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -71,7 +73,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
-        return int(exc.code)
+        return exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
 
     if args.command == "menu":
         try:
