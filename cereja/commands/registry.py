@@ -30,7 +30,7 @@ COMMANDS = (
     CommandSpec("security", "Inspect untrusted files without executing them.", "cereja.commands.security"),
     CommandSpec("http", "Send HTTP requests.", "cereja.commands.http"),
     CommandSpec("download", "Download files with streaming transfers.", "cereja.commands.download"),
-    CommandSpec("system", "Inspect local system information.", "cereja.commands.system"),
+    CommandSpec("system", "Inspect system information or manage the Explorer menu.", "cereja.commands.system"),
     CommandSpec("privacy", "Run tools with process-scoped privacy policies.", "cereja.commands.privacy"),
     CommandSpec("module", "Manage Cereja module scaffolding.", "cereja.commands.module"),
     CommandSpec("ui", "Open Cereja TUI.", "cereja.commands.ui"),
