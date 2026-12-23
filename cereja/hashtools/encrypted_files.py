@@ -1,6 +1,6 @@
 """Authenticated range files and separate password envelopes. See the v1 format guide."""
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
@@ -13,7 +13,7 @@ from cereja.file import atomic_open
 from ._crypto import CryptoError
 
 __all__ = [
-    "BLOCK_SIZE", "Context", "Writer", "Reader", "writer", "reader", "new_key",
+    "encrypt_files", "decrypt_files", "BLOCK_SIZE", "Context", "Writer", "Reader", "writer", "reader", "new_key",
     "seal", "unseal", "wrap_key", "unwrap_key", "change_password",
     "CredentialError", "FormatError", "IncompleteError", "IntegrityError",
     "ProviderError", "StorageError",
@@ -198,6 +198,7 @@ class Writer:
         self._size = 0
         self._index = 0
         self._state = "open"
+        self._base = stream.tell()
         _store(stream, bytes(_HEADER))
 
     def __reduce__(self):
@@ -252,7 +253,7 @@ class Writer:
         self._state = "closed"
         if self._buffer:
             self._flush()
-        self._stream.seek(0)
+        self._stream.seek(self._base)
         length = _encrypt(self._key, self._prefix + _u64(0), _u64(self._size), self._aad)
         _store(self._stream, _FILE + self._prefix + length)
 
@@ -279,6 +280,12 @@ def _storage():
 def writer(path: str | os.PathLike, key: bytes, context: Context, *,
            expected_size: int | None = None, overwrite: bool = False) -> Iterator[Writer]:
     """Publish only after finalize() and successful exit. Cancel or raise to abort."""
+    with _file_writer(path, key, context, expected_size, overwrite, b"") as sink:
+        yield sink
+
+
+@contextmanager
+def _file_writer(path, key, context, expected_size, overwrite, prefix):
     _provider()
     _key(key)
     if expected_size is not None and _number(expected_size) > _MAX_SIZE:
@@ -290,6 +297,8 @@ def writer(path: str | os.PathLike, key: bytes, context: Context, *,
     try:
         _destination(destination, overwrite)
         with atomic_open(destination, overwrite=overwrite) as stream:
+            if prefix:
+                _store(stream, prefix)
             sink = Writer(stream, key, context._aad(_FILE), expected_size)
             try:
                 try:
@@ -327,6 +336,7 @@ class Reader:
         self._stream = stream
         self._key = key
         self._aad = aad
+        self._base = stream.tell()
         header = _read(stream, _HEADER)
         if header == bytes(_HEADER):
             raise IncompleteError("Unfinished encrypted file")
@@ -336,7 +346,7 @@ class Reader:
         if self._size > _MAX_SIZE:
             raise FormatError("Unsupported file size")
         blocks = (self._size + BLOCK_SIZE - 1) // BLOCK_SIZE
-        expected = _HEADER + self._size + blocks * _TAG
+        expected = self._base + _HEADER + self._size + blocks * _TAG
         actual = os.fstat(stream.fileno()).st_size
         if actual < expected:
             raise IncompleteError("Truncated encrypted file")
@@ -355,7 +365,7 @@ class Reader:
             index, start = divmod(offset, BLOCK_SIZE)
             count = min(BLOCK_SIZE, self.size - index * BLOCK_SIZE)
             with _storage():
-                self._stream.seek(_HEADER + index * (BLOCK_SIZE + _TAG))
+                self._stream.seek(self._base + _HEADER + index * (BLOCK_SIZE + _TAG))
                 encrypted = _read(self._stream, count + _TAG)
             nonce = self._prefix + _u64(index + 1)
             block = _decrypt(self._key, nonce, encrypted, self._aad, IntegrityError)
@@ -390,3 +400,79 @@ def reader(path: str | os.PathLike, key: bytes, context: Context) -> Iterator[Re
         source._key = None
         with _storage():
             stream.close()
+
+
+_BUNDLE = b"CJZIP001"
+_VAULT = Context(_BUNDLE, b"1", b"master-key")
+_ZIP = Context(_BUNDLE, b"1", b"zip")
+
+
+class _ZipSink:
+    """Expose only the non-seekable output interface used by zipfile."""
+
+    def __init__(self, sink):
+        self.write = sink.write
+
+    def flush(self):
+        pass
+
+
+def encrypt_files(paths: Iterable[str | os.PathLike], password: bytes,
+                  output_path: str | os.PathLike, *, overwrite: bool = False) -> str:
+    """Stream selected regular files into one password-protected ZIP bundle."""
+    from zipfile import ZipFile, ZIP_DEFLATED
+    from cereja.system._safe_paths import ordinary_path
+    from .archive import _name, _key as normalize, ArchiveLimits
+    from ._crypto import _check_destination
+
+    if isinstance(paths, (str, bytes, os.PathLike)):
+        raise TypeError("Expected an iterable of file paths")
+    target = Path(output_path).absolute()
+    members = {}
+    limits = ArchiveLimits()
+    with _storage():
+        for item in paths:
+            source = ordinary_path(item)
+            _check_destination(source, target, overwrite)
+            _name(source.name, limits)
+            name = normalize(source.name)
+            if name in members or len(members) >= limits.max_members:
+                raise ValueError("Duplicate file name or too many files")
+            members[name] = source
+        if not members:
+            raise ValueError("At least one file is required")
+        key = new_key()
+        prefix = _BUNDLE + wrap_key(key, password, _VAULT)
+        with _file_writer(target, key, _ZIP, None, overwrite, prefix) as sink:
+            with ZipFile(_ZipSink(sink), "w", compression=ZIP_DEFLATED) as archive:
+                for source in members.values():
+                    before = source.stat()
+                    archive.write(source, source.name)
+                    after = source.stat()
+                    if (not os.path.samestat(before, after) or before.st_size != after.st_size
+                            or before.st_mtime_ns != after.st_mtime_ns):
+                        raise StorageError("Input changed during compression")
+            sink.finalize()
+    return os.fspath(output_path)
+
+
+def decrypt_files(path: str | os.PathLike, password: bytes,
+                  output_path: str | os.PathLike, *, overwrite: bool = False) -> str:
+    """Recover a standard ZIP from an encrypted bundle without extracting members."""
+    from ._crypto import _check_destination
+
+    target = Path(output_path).absolute()
+    with _storage():
+        _check_destination(path, target, overwrite)
+        _destination(target, overwrite)
+        with open(path, "rb", buffering=0) as stream:
+            _check(_read(stream, 8), _BUNDLE, 8)
+            key = unwrap_key(_read(stream, 96), password, _VAULT)
+            source = Reader(stream, key, _ZIP._aad(_FILE))
+            source.verify()
+            with atomic_open(target, overwrite=overwrite) as output:
+                for block in source.iter_range(0, source.size):
+                    _store(output, block)
+                _check_destination(path, target, overwrite)
+                _destination(target, overwrite)
+    return os.fspath(output_path)

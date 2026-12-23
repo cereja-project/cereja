@@ -23,7 +23,7 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument("-o", "--output", help="Output path.")
     parser.add_argument(
         "--archive-type",
-        choices=("auto", "file", "dir"),
+        choices=("auto", "file", "dir", "zip"),
         default="auto",
         help="Archive type to decompress.",
     )
@@ -39,7 +39,12 @@ def main(argv=None) -> int:
 
 def _handle(args) -> int:
     verbose = not args.quiet
-    if args.archive_type == "file":
+    if args.archive_type == "zip" or (
+            args.archive_type == "auto" and Path(args.input).suffix.lower() == ".zip"):
+        from cereja.hashtools._zip import extract_zip
+        target = args.output or Path(args.input).with_suffix("")
+        result_path = extract_zip(args.input, target)
+    elif args.archive_type == "file":
         output_path = _file_output(args.input, args.output)
         ensure_output_available(output_path, args.force)
         result_path = _decompress_file(args.input, output_path, verbose)

@@ -17,7 +17,7 @@ class CommandSpec:
 COMMANDS = (
     CommandSpec("compress", "Compress a file or directory.", "cereja.commands.compress"),
     CommandSpec("decompress", "Decompress a file or directory archive.", "cereja.commands.decompress"),
-    CommandSpec("encrypt", "Encrypt a file.", "cereja.commands.encrypt"),
+    CommandSpec("encrypt", "Encrypt a file or bundle several files.", "cereja.commands.encrypt"),
     CommandSpec("decrypt", "Decrypt a file.", "cereja.commands.decrypt"),
     CommandSpec(
         "protect",

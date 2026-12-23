@@ -28,7 +28,15 @@ def _handle(args) -> int:
     output_path = _output(args.input, args.output)
     ensure_output_available(output_path, args.force)
     password = getpass.getpass("Password: ")
-    result_path = decrypt_file(args.input, password, str(output_path), overwrite=args.force)
+    from cereja.hashtools.encrypted_files import _BUNDLE, decrypt_files
+    bundled = False
+    if Path(args.input).is_file():
+        with open(args.input, "rb") as stream:
+            bundled = stream.read(len(_BUNDLE)) == _BUNDLE
+    if bundled:
+        result_path = decrypt_files(args.input, password.encode(), output_path, overwrite=args.force)
+    else:
+        result_path = decrypt_file(args.input, password, str(output_path), overwrite=args.force)
     print(f"Decrypted: {result_path}")
     return 0
 

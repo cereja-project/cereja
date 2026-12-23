@@ -54,6 +54,27 @@ class RangeTests(unittest.TestCase):
                 self.assertEqual(out.write(part), len(part))
             out.finalize()
 
+    def test_v1_interoperability(self):
+        # Synthetic vector produced directly with libsodium bindings.
+        raw = bytes.fromhex(
+            "434a46494c453031000102030405060708090a0b0c0d0e0f6828258a4001cdc0"
+            "82985d7f7f35bd0690a5934177e5db7ea1938fecdd5f35a3cc79351fa8fc5b5801d71a"
+        )
+        self.key = bytes(range(32))
+        self.path.write_bytes(raw)
+        with self.reader() as source:
+            self.assertEqual(source.read(0, 3), b"abc")
+        with patch.object(ef.secrets, "token_bytes", return_value=bytes(range(16))):
+            self.save(b"abc")
+        self.assertEqual(self.path.read_bytes(), raw)
+
+    def test_tail_io_is_bounded(self):
+        self.save(bytes(9 * B))
+        with patch.object(ef, "_read", wraps=ef._read) as reads:
+            with self.reader() as source:
+                self.assertEqual(source.read(source.size - 4, 4), bytes(4))
+            self.assertEqual([call.args[1] for call in reads.call_args_list], [48, B + 16])
+
     def test_boundaries_and_eof(self):
         for size in (0, 1, B - 1, B, B + 1, 3 * B + 11):
             data = os.urandom(size)
