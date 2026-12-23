@@ -1,9 +1,7 @@
 name: Python package
 
-# Windows and macOS run only on the release lane: pull requests into master,
-# pushes to master and manual runs. Pull requests into develop test Linux only.
-# Run this workflow by hand on a branch to get the full matrix before a release
-# or for a change that depends on the operating system.
+# Release checks run on Linux and Windows. Pull requests into develop use Linux.
+# Run macos.yml separately for macOS coverage on a branch.
 on:
   push:
     branches: [master]
@@ -49,29 +47,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.base_ref == 'master' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON((github.base_ref == 'master' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
     env:
       PYTHONIOENCODING: utf-8
     steps:
     - uses: actions/checkout@v4
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.13'
-    - name: Check public import contracts
-      run: python -m unittest discover -s tests -p test_import_contract.py -v
-    - name: Verify the frozen public surface
-      run: python -m unittest discover -s tests -p test_public_exports.py -v
-    - name: Verify lazy loading
-      run: python -m unittest discover -s tests -p 'test_lazy*.py' -v
-    - name: Smoke native system inventory
-      run: python -m unittest tests.system_info.test_smoke -v
-    - name: Verify static export declarations
-      run: python tools/generate_export_stubs.py --check
-    - name: Exercise authenticated ranges with the optional provider
-      run: |
-        python -m pip install ".[crypto]"
-        python -m unittest tests.test_encrypted_files tests.test_zip_cli -v
-        python -I examples/encrypted_video.py
+    - uses: ./.github/actions/check-imports
 
   distribution:
     name: Distribution and API tooling

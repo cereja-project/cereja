@@ -5,6 +5,13 @@ workflow validates Python 3.11 through 3.14, imports, distribution contents,
 and documentation. Only a successful **push** run on `master` can start
 `Upload Python Package`; pull requests, forks, and failed runs cannot publish.
 
+Release checks require Linux and Windows builds, import contracts, distribution
+validation and clean installations of the wheel and sdist. The independent
+`macOS package checks` workflow runs the same import and encryption checks on
+pull requests into `master` and pushes to `master`. Its result remains visible
+without delaying publication. To check all platforms manually, dispatch both
+workflows on the same revision.
+
 Update both values in `cereja/_version.py` before preparing a new stable release:
 
 ```python
