@@ -34,6 +34,12 @@ Preserve these unless changing them is explicit in the task:
 * Keep changes scoped to the requested behavior. Do not perform unrelated cleanup or create transient planning artifacts unless requested.
 * Base pull requests on `develop`. `master` accepts pull requests only from `develop` (`.github/workflows/check-pr-branch.yml`).
 
+## Before adding code
+
+* When you can reach the issue tracker, check open issues for the affected area (search its terms or its `area:` label) before starting. Link the related issue and do not duplicate one.
+* Search for an existing implementation to reuse or adapt before adding a function, class, or module. Extend it when it fits. When two implementations overlap, converge on one instead of adding another.
+* Put new code in the package of its subject (for example `cereja/http/` or `cereja/file/`) or in a new package with a clear name. Do not add new code to `cereja/utils/`, which already mixes unrelated concerns. Moving existing code out of it is separate restructuring work that keeps public import paths working (see "Public imports or exports").
+
 ## Load task-specific context only when triggered
 
 ### Public imports or exports
