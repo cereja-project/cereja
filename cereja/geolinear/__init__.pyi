@@ -2,8 +2,8 @@
 
 __all__: tuple[str, ...]
 
-import cereja.geolinear.point as point
-import cereja.geolinear.utils as utils
+from cereja.geolinear import point as point
+from cereja.geolinear import utils as utils
 from cereja.geolinear.point import (
     Point as Point,
 )

@@ -2,7 +2,7 @@
 
 __all__: tuple[str, ...]
 
-import cereja.wcag.validator as validator
+from cereja.wcag import validator as validator
 from cereja.wcag.validator._color import (
     contrast_checker as contrast_checker,
 )

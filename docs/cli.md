@@ -27,6 +27,30 @@ cereja decompress output.cjz -o path/to/destination
 
 Use `--quiet` to suppress progress. See [compression and encryption](guides/compression-and-encryption.md) for options and [bounded archives](guides/bounded-archives.md) for the Python extraction API.
 
+### ZIP and encrypted bundles
+
+```sh
+cereja decompress archive.zip
+cereja encrypt first.txt second.txt -o bundle.zip.enc
+cereja decrypt bundle.zip.enc
+cereja decompress bundle.zip -o restored
+```
+
+Plain ZIP extraction needs no extra. Use a new destination (by default the
+archive name without its ZIP suffix). Existing directories are never merged or
+replaced, even with `--force`. Use `--archive-type zip` for a different suffix.
+Stored and DEFLATE entries are supported. The command refuses encrypted ZIP
+members, links, unsafe names and collisions. Limits are 64 MiB input, 256 MiB
+per file, 512 MiB total output, 1024 entries, 16 path components and 1024 UTF-8
+bytes per name. ZIP metadata is parsed in memory. Exclusive publication requires
+Windows rename, Linux renameat2 or macOS renamex_np on a supporting filesystem.
+
+Multi-file encryption requires the [crypto extra](guides/encrypted-files.md).
+The default output is the first path plus `.bundle.zip.enc`. Enter passwords at
+the prompt. Decrypting removes the outer encryption and writes a normal,
+unencrypted ZIP. Larger ZIPs may require another extractor. Single-file
+encryption and CJZ compression retain their existing formats.
+
 ## Context
 
 ```sh

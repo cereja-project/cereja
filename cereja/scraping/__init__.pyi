@@ -2,5 +2,5 @@
 
 __all__: tuple[str, ...]
 
-import cereja.scraping.b3 as b3
-import cereja.scraping.crypto as crypto
+from cereja.scraping import b3 as b3
+from cereja.scraping import crypto as crypto

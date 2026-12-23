@@ -26,7 +26,9 @@ def render(package, exports, windows):
         modules = []
         for name, (module, attribute) in sorted(items.items()):
             if attribute is None:
-                modules.append(f'{indent}import {module} as {name}')
+                # A dotted import with an alias is private to a stub in mypy.
+                parent, _, child = module.rpartition('.')
+                modules.append(f'{indent}from {parent} import {child} as {name}')
             else:
                 groups.setdefault(module, []).append((attribute, name))
         result = modules

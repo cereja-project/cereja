@@ -59,6 +59,11 @@ decompress_file("report.txt.cjz", "report.txt", password="secret")
 Passwords are required to read encrypted archives. The CLI prompts securely when `--encrypt` is used or when an encrypted
 archive is decompressed.
 
+## Incremental encryption and authenticated ranges
+
+For new seekable data, see [Authenticated range files](encrypted-files.md).
+The optional crypto extra is independent of the legacy helpers below.
+
 ## Direct File Encryption
 
 Direct file encryption uses only the Python standard library.
@@ -95,8 +100,7 @@ Malformed Base64 is rejected, including extraneous whitespace or punctuation.
 
 This custom cryptographic construction is retained for compatibility. The changes
 to validation and file handling do not establish its cryptographic security or
-replace an independent security assessment. No new encryption format, external
-backend or executable is introduced.
+replace an independent security assessment. These legacy helpers keep their standard-library implementation.
 
 Encrypted compression archives retain their separate existing format.
 

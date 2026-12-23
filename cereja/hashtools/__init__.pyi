@@ -2,6 +2,7 @@
 
 __all__: tuple[str, ...]
 
+from cereja.hashtools import encrypted_files as encrypted_files
 from cereja.hashtools._compress import (
     CompressionError as CompressionError,
     CompressionStats as CompressionStats,

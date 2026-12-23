@@ -2,7 +2,7 @@
 
 __all__: tuple[str, ...]
 
-import cereja.experimental.commons as commons
+from cereja.experimental import commons as commons
 from cereja.experimental.commons import (
     CJDict as CJDict,
     CJMeta as CJMeta,

@@ -2,6 +2,6 @@
 
 __all__: tuple[str, ...]
 
-import cereja.utils.git.exceptions as exceptions
-import cereja.utils.git.repository as repository
-import cereja.utils.git.runner as runner
+from cereja.utils.git import exceptions as exceptions
+from cereja.utils.git import repository as repository
+from cereja.utils.git import runner as runner
