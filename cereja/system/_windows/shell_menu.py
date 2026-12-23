@@ -71,7 +71,9 @@ LEGACY_COMMAND_STORE = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\
 
 def validate_actions(targets: Sequence[MenuTarget] = TARGETS) -> None:
     """Fail when a menu item names a CLI command or option that does not exist."""
+    import contextlib
     import importlib
+    import io
 
     from cereja.commands.registry import COMMANDS
 
@@ -86,7 +88,8 @@ def validate_actions(targets: Sequence[MenuTarget] = TARGETS) -> None:
                 raise ValueError(f"Menu item {action.key!r} uses unknown command {action.command!r}")
             parser = importlib.import_module(spec.module).create_parser()
             try:
-                parser.parse_args([*action.arguments, "selected-path"])
+                with contextlib.redirect_stderr(io.StringIO()):
+                    parser.parse_args([*action.arguments, "selected-path"])
             except SystemExit:
                 raise ValueError(f"Menu item {action.key!r} passes invalid arguments to {action.command!r}") from None
 
@@ -235,10 +238,13 @@ def install(*, registry=None, classes: str = CLASSES, interpreter: Optional[str]
                     if name.casefold() not in wanted:
                         registry.DeleteValue(key, name)
         for target in targets:
+            if len(target.actions) == 1:
+                _delete_tree(registry, root, f"{classes}\\{STORE_KEY}\\{target.name}")
+                continue
             wanted = {action.key.casefold() for action in target.actions}
             shell = f"{classes}\\{STORE_KEY}\\{target.name}\\shell"
             for extra in _subkeys(registry, root, shell):
-                if len(target.actions) == 1 or extra.casefold() not in wanted:
+                if extra.casefold() not in wanted:
                     _delete_tree(registry, root, f"{shell}\\{extra}")
     except OSError as exc:
         raise OSError(f"Could not finish writing the menu ({exc}); run install again") from exc
@@ -276,8 +282,9 @@ def status(*, registry=None, classes: str = CLASSES, interpreter: Optional[str] 
                 shown = name or "(default)"
                 problems.append(f"Different {shown} in {path}: {current!r}, expected {value!r}")
                 used = _command_interpreter(current or "") if not name else None
-                if used and not exists(used):
-                    problems.append(f"Interpreter not found: {used}")
+                missing = f"Interpreter not found: {used}"
+                if used and missing not in problems and not exists(used):
+                    problems.append(missing)
         for name, _ in found.values():
             problems.append(f"Unexpected value {name or '(default)'} in {path}")
     for target in targets:
