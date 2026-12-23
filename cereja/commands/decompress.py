@@ -37,10 +37,21 @@ def main(argv=None) -> int:
     return run_handler(parser, argv, _handle, errors=(CompressionError,))
 
 
+def _zip_input(path):
+    if Path(path).suffix.lower() != ".zip":
+        return False
+    # Older compress commands accept any output suffix, even for CJZ.
+    with open(path, "rb") as source:
+        header = source.read(4)
+    return header not in (b"CJZE", b"CJZD") and header[:1] not in (
+        b"\x01", b"\x02", b"\x03", b"\x04", b"\x10", b"\x11", b"\x12"
+    )
+
+
 def _handle(args) -> int:
     verbose = not args.quiet
     if args.archive_type == "zip" or (
-            args.archive_type == "auto" and Path(args.input).suffix.lower() == ".zip"):
+            args.archive_type == "auto" and _zip_input(args.input)):
         from cereja.hashtools._zip import extract_zip
         target = args.output or Path(args.input).with_suffix("")
         result_path = extract_zip(args.input, target)

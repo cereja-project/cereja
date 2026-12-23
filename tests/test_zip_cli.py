@@ -46,6 +46,23 @@ class ZipTests(unittest.TestCase):
             self.cli("decompress", self.path, expected=1)
             self.assertEqual(list(self.root.iterdir()), [self.path])
 
+    def test_legacy_custom_suffix(self):
+        original = self.root / "original"
+        original.write_bytes(b"example")
+        self.cli("compress", original, "-o", self.path)
+        self.cli("decompress", self.path, "-o", self.target)
+        self.assertEqual(self.target.read_bytes(), original.read_bytes())
+
+    @unittest.skipUnless(find_spec("nacl"), "requires optional provider")
+    def test_default_names(self):
+        first, second = self.root / "a", self.root / "b"
+        first.write_bytes(b"a")
+        second.write_bytes(b"b")
+        self.cli("encrypt", first, second)
+        self.cli("decrypt", self.root / "a.bundle.zip.enc")
+        self.cli("decompress", self.root / "a.bundle.zip")
+        self.assertEqual((self.root / "a.bundle/b").read_bytes(), b"b")
+
     def test_zip_limits_and_corruption(self):
         from cereja.hashtools import CompressionError
         from cereja.hashtools._zip import extract_zip

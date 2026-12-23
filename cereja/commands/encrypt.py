@@ -27,7 +27,7 @@ def main(argv=None) -> int:
 
 def _handle(args) -> int:
     additional = getattr(args, "additional", ())
-    suffix = ".zip.enc" if additional else ".enc"
+    suffix = ".bundle.zip.enc" if additional else ".enc"
     output_path = Path(args.output) if args.output else Path(args.input + suffix)
     ensure_output_available(output_path, args.force)
 
