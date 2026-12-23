@@ -60,7 +60,10 @@ class FakeRegistry:
             if self.fail_after == 0:
                 raise PermissionError("blocked")
             self.fail_after -= 1
-        self.keys[(key.root, self._norm(key.path))][1][name] = value
+        values = self.keys[(key.root, self._norm(key.path))][1]
+        # Like the real registry, keep the existing spelling of a value name.
+        name = next((current for current in values if current.casefold() == name.casefold()), name)
+        values[name] = value
 
     def DeleteValue(self, key, name):
         del self.keys[(key.root, self._norm(key.path))][1][name]
@@ -110,11 +113,12 @@ class MenuSpecTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown command"):
             shell_menu.validate_actions((stale,))
 
-    def test_validation_rejects_unknown_option(self):
+    def test_validation_rejects_unknown_option_quietly(self):
         stale = MenuTarget("files", "*", (MenuAction("encrypt", "Encrypt", "encrypt", ("--recursive",)),))
-        with self.assertRaisesRegex(ValueError, "invalid arguments"):
-            with redirect_stderr(io.StringIO()):
-                shell_menu.validate_actions((stale,))
+        stderr = io.StringIO()
+        with self.assertRaisesRegex(ValueError, "invalid arguments"), redirect_stderr(stderr):
+            shell_menu.validate_actions((stale,))
+        self.assertEqual(stderr.getvalue(), "")
 
     def test_files_offer_encrypt_and_encrypted_archives_offer_decrypt(self):
         by_name = {target.name: target for target in shell_menu.TARGETS}
@@ -143,6 +147,7 @@ class MenuSpecTest(unittest.TestCase):
     def test_pythonw_is_replaced_by_console_python(self):
         self.assertEqual(shell_menu.console_interpreter("C:\\Py\\pythonw.exe"), "C:\\Py\\python.exe")
         self.assertEqual(shell_menu.console_interpreter("C:\\Py\\python.exe"), "C:\\Py\\python.exe")
+        self.assertEqual(shell_menu.console_interpreter("C:\\Py\\pythonw3.11.exe"), "C:\\Py\\python3.11.exe")
 
 
 class MenuRegistryTest(unittest.TestCase):
@@ -152,14 +157,23 @@ class MenuRegistryTest(unittest.TestCase):
     def install(self):
         return shell_menu.install(registry=self.registry, interpreter=INTERPRETER)
 
-    def test_install_writes_one_cascade_per_target(self):
+    def test_install_writes_cascades_and_direct_entries(self):
         self.install()
-        files = self.registry.values("HKCU", "Software\\Classes\\*\\shell\\CerejaMenu")
+        files = self.registry.values("HKCU", "Software\\Classes\\*\\shell\\CerejaMenu.files")
         self.assertEqual(files, {"MUIVerb": "Cereja", "ExtendedSubCommandsKey": "Cereja.ShellMenu\\files"})
         command = self.registry.values("HKCU", "Software\\Classes\\Cereja.ShellMenu\\files\\shell\\encrypt\\command")
         self.assertEqual(command[""], f'"{INTERPRETER}" -P -m cereja.system._windows.shell_menu encrypt "%1"')
-        enc = self.registry.values("HKCU", "Software\\Classes\\SystemFileAssociations\\.enc\\shell\\CerejaMenu")
-        self.assertEqual(enc["ExtendedSubCommandsKey"], "Cereja.ShellMenu\\enc")
+        enc = "Software\\Classes\\SystemFileAssociations\\.enc\\shell\\CerejaMenu.enc"
+        self.assertEqual(self.registry.values("HKCU", enc), {"MUIVerb": "Decrypt with Cereja"})
+        self.assertIn(" decrypt ", self.registry.values("HKCU", enc + "\\command")[""])
+
+    def test_verb_names_differ_between_targets_that_meet_on_one_file(self):
+        # Explorer merges same-named verbs from "*" and SystemFileAssociations.
+        names = [shell_menu.verb_path(target).rsplit("\\", 1)[1].casefold() for target in shell_menu.TARGETS]
+        self.assertEqual(len(names), len(set(names)))
+        labels = [values["MUIVerb"] for path, values in shell_menu.expected_entries(INTERPRETER).items()
+                  if "\\shell\\CerejaMenu." in path and not path.endswith("command")]
+        self.assertEqual(labels.count("Cereja"), 2, labels)
 
     def test_install_then_status_reports_nothing(self):
         self.install()
@@ -175,7 +189,7 @@ class MenuRegistryTest(unittest.TestCase):
     def test_status_detects_a_moved_interpreter(self):
         shell_menu.install(registry=self.registry, interpreter="C:\\Old\\python.exe")
         problems = shell_menu.status(registry=self.registry, interpreter=INTERPRETER, exists=lambda path: False)
-        self.assertIn("Interpreter not found: C:\\Old\\python.exe", problems)
+        self.assertEqual(problems.count("Interpreter not found: C:\\Old\\python.exe"), 1, problems)
 
     def test_status_detects_unexpected_items(self):
         self.install()
@@ -206,9 +220,12 @@ class MenuRegistryTest(unittest.TestCase):
                 raise PermissionError("Access is denied")
             return original(root, path, *args)
 
+        self.registry.add("HKCU", "Software\\Classes\\*\\shell\\Cereja")
         self.registry.OpenKey = locked
         notes = shell_menu.legacy_entries(registry=self.registry)
-        self.assertEqual(notes, ["Could not check old menu entries in HKLM: Access is denied"])
+        self.assertEqual(len(notes), len(shell_menu.LEGACY_KEYS) + 2, notes)
+        self.assertTrue(notes[0].startswith("Could not check HKLM\\") and notes[0].endswith("Access is denied"))
+        self.assertIn("Old hand-made menu entry (remove it): HKCU\\Software\\Classes\\*\\shell\\Cereja", notes)
 
     def test_failed_write_keeps_previous_items(self):
         shell_menu.install(registry=self.registry, interpreter="C:\\Old\\python.exe")
@@ -216,16 +233,34 @@ class MenuRegistryTest(unittest.TestCase):
         with self.assertRaisesRegex(OSError, "run install again"):
             self.install()
         self.registry.fail_after = None
-        for target in shell_menu.TARGETS:
-            for action in target.actions:
-                path = f"Software\\Classes\\Cereja.ShellMenu\\{target.name}\\shell\\{action.key}\\command"
-                self.assertIsNotNone(self.registry.values("HKCU", path), path)
+        for path in shell_menu.expected_entries(INTERPRETER):
+            if path.endswith("\\command"):
+                self.assertIsNotNone(self.registry.values("HKCU", "Software\\Classes\\" + path), path)
 
     def test_install_drops_stale_values(self):
-        self.registry.add("HKCU", "Software\\Classes\\*\\shell\\CerejaMenu", SubCommands="Cereja.CopyAsPath")
+        self.registry.add("HKCU", "Software\\Classes\\*\\shell\\CerejaMenu.files", SubCommands="Cereja.CopyAsPath")
         self.install()
-        values = self.registry.values("HKCU", "Software\\Classes\\*\\shell\\CerejaMenu")
+        values = self.registry.values("HKCU", "Software\\Classes\\*\\shell\\CerejaMenu.files")
         self.assertNotIn("SubCommands", values)
+
+    def test_status_reports_stray_values(self):
+        self.install()
+        self.registry.add("HKCU", "Software\\Classes\\*\\shell\\CerejaMenu.files", SubCommands="")
+        problems = shell_menu.status(registry=self.registry, interpreter=INTERPRETER)
+        self.assertEqual(problems, ["Unexpected value SubCommands in *\\shell\\CerejaMenu.files"])
+
+    def test_install_keeps_items_whose_names_differ_only_in_case(self):
+        # Registry names are case-insensitive: writing into "Encrypt" must not prune it.
+        self.registry.add("HKCU", "Software\\Classes\\Cereja.ShellMenu\\files\\shell\\Encrypt\\command",
+                          **{"": "old"})
+        self.registry.add("HKCU", "Software\\Classes\\*\\shell\\CerejaMenu.files", muiverb="Old")
+        self.install()
+        self.assertEqual(shell_menu.status(registry=self.registry, interpreter=INTERPRETER), [])
+
+    def test_single_item_targets_leave_no_store_keys(self):
+        self.registry.add("HKCU", "Software\\Classes\\Cereja.ShellMenu\\enc\\shell\\decrypt\\command")
+        self.install()
+        self.assertFalse([path for path in self.registry.paths("HKCU") if "Cereja.ShellMenu\\enc" in path])
 
     def test_install_replaces_previous_menu(self):
         shell_menu.install(registry=self.registry, interpreter="C:\\Old\\python.exe")
@@ -243,6 +278,22 @@ class MenuRegistryTest(unittest.TestCase):
         self.assertIn("Software\\Classes\\*\\shell\\Other\\command", remaining)
         self.assertIn("Software\\Classes\\Directory\\shell\\Other", remaining)
         self.assertFalse(shell_menu.uninstall(registry=self.registry))
+
+    def test_delete_tree_ends_when_a_child_vanishes(self):
+        self.install()
+        original = self.registry.OpenKey
+        store = "Software\\Classes\\Cereja.ShellMenu\\files\\shell\\encrypt"
+
+        def racing(root, path, *args):
+            if path.lower() == store.lower():
+                self.registry.OpenKey = original
+                shell_menu._delete_tree(self.registry, root, path)  # another process removes it
+                raise FileNotFoundError(path)
+            return original(root, path, *args)
+
+        self.registry.OpenKey = racing
+        self.assertTrue(shell_menu.uninstall(registry=self.registry))
+        self.assertFalse([path for path in self.registry.paths("HKCU") if "Cereja" in path])
 
     def test_non_windows_without_registry_is_a_clear_error(self):
         if os.name == "nt":
@@ -272,6 +323,12 @@ class MenuRunnerTest(unittest.TestCase):
         with patch("cereja.entrypoint.main", side_effect=SystemExit(None)):
             self.assertEqual(shell_menu.run(["x"], prompt=prompts.append), 0)
         self.assertEqual(prompts, [])
+
+    def test_text_exit_message_is_shown(self):
+        stderr = io.StringIO()
+        with patch("cereja.entrypoint.main", side_effect=SystemExit("Output already exists")), redirect_stderr(stderr):
+            self.assertEqual(shell_menu.run(["x"], prompt=lambda text: None), 1)
+        self.assertIn("Output already exists", stderr.getvalue())
 
     def test_usage_error_crash_and_ctrl_c_keep_console_open(self):
         for effect in (SystemExit(2), RuntimeError("boom"), KeyboardInterrupt()):

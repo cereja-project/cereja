@@ -1,0 +1,29 @@
+name: Check import contracts
+description: Verify public imports, generated stubs and installed encryption support
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
+    - name: Check public import contracts
+      shell: bash
+      run: python -m unittest discover -s tests -p test_import_contract.py -v
+    - name: Verify the frozen public surface
+      shell: bash
+      run: python -m unittest discover -s tests -p test_public_exports.py -v
+    - name: Verify lazy loading
+      shell: bash
+      run: python -m unittest discover -s tests -p 'test_lazy*.py' -v
+    - name: Smoke native system inventory
+      shell: bash
+      run: python -m unittest tests.system_info.test_smoke -v
+    - name: Verify static export declarations
+      shell: bash
+      run: python tools/generate_export_stubs.py --check
+    - name: Exercise authenticated ranges with the optional provider
+      shell: bash
+      run: |
+        python -m pip install ".[crypto]"
+        python -m unittest tests.test_encrypted_files tests.test_zip_cli -v
+        python -I examples/encrypted_video.py

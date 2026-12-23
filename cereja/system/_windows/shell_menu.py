@@ -71,7 +71,9 @@ LEGACY_COMMAND_STORE = "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\
 
 def validate_actions(targets: Sequence[MenuTarget] = TARGETS) -> None:
     """Fail when a menu item names a CLI command or option that does not exist."""
+    import contextlib
     import importlib
+    import io
 
     from cereja.commands.registry import COMMANDS
 
@@ -86,7 +88,8 @@ def validate_actions(targets: Sequence[MenuTarget] = TARGETS) -> None:
                 raise ValueError(f"Menu item {action.key!r} uses unknown command {action.command!r}")
             parser = importlib.import_module(spec.module).create_parser()
             try:
-                parser.parse_args([*action.arguments, "selected-path"])
+                with contextlib.redirect_stderr(io.StringIO()):
+                    parser.parse_args([*action.arguments, "selected-path"])
             except SystemExit:
                 raise ValueError(f"Menu item {action.key!r} passes invalid arguments to {action.command!r}") from None
 
@@ -97,8 +100,8 @@ def console_interpreter(executable: Optional[str] = None) -> str:
     if not executable:
         raise RuntimeError("Cannot determine the Python interpreter")
     folder, name = ntpath.split(executable)
-    if name.lower() == "pythonw.exe":
-        return ntpath.join(folder, "python.exe")
+    if name.lower().startswith("pythonw") and name.lower().endswith(".exe"):
+        return ntpath.join(folder, "python" + name[len("pythonw"):])
     return executable
 
 
@@ -109,12 +112,28 @@ def command_line(action: MenuAction, interpreter: str) -> str:
     return " ".join(parts)
 
 
+def verb_path(target: MenuTarget) -> str:
+    """The target's verb key. Names differ per target because Explorer merges
+    verbs of the same name from ``*`` and ``SystemFileAssociations``."""
+    return f"{target.association}\\shell\\{VERB_KEY}.{target.name}"
+
+
 def expected_entries(interpreter: str, targets: Sequence[MenuTarget] = TARGETS) -> dict:
-    """Map each key path below the classes root to its expected values."""
+    """Map each key path below the classes root to its expected values.
+
+    A target with several items becomes a ``Cereja`` cascade; a target with a
+    single item becomes one direct entry, so a file never shows two menus
+    with the same label.
+    """
     entries = {}
     for target in targets:
+        if len(target.actions) == 1:
+            action = target.actions[0]
+            entries[verb_path(target)] = {"MUIVerb": f"{action.label} with {MENU_LABEL}"}
+            entries[f"{verb_path(target)}\\command"] = {"": command_line(action, interpreter)}
+            continue
         store = f"{STORE_KEY}\\{target.name}"
-        entries[f"{target.association}\\shell\\{VERB_KEY}"] = {
+        entries[verb_path(target)] = {
             "MUIVerb": MENU_LABEL,
             "ExtendedSubCommandsKey": store,
         }
@@ -141,19 +160,21 @@ def _delete_tree(registry, root, path: str) -> bool:
     except FileNotFoundError:
         return False
     with key:
+        children = []
         while True:
             try:
-                child = registry.EnumKey(key, 0)
+                children.append(registry.EnumKey(key, len(children)))
             except OSError:
                 break
-            _delete_tree(registry, root, f"{path}\\{child}")
+    for child in children:
+        _delete_tree(registry, root, f"{path}\\{child}")
     registry.DeleteKey(root, path)
     return True
 
 
-def _read_values(registry, root, path: str) -> Optional[dict]:
+def _read_values(registry, root, path: str, access: int = 0) -> Optional[dict]:
     try:
-        key = registry.OpenKey(root, path, 0, registry.KEY_READ)
+        key = registry.OpenKey(root, path, 0, registry.KEY_READ | access)
     except FileNotFoundError:
         return None
     values = {}
@@ -169,9 +190,9 @@ def _read_values(registry, root, path: str) -> Optional[dict]:
     return values
 
 
-def _subkeys(registry, root, path: str) -> list:
+def _subkeys(registry, root, path: str, access: int = 0) -> list:
     try:
-        key = registry.OpenKey(root, path, 0, registry.KEY_READ)
+        key = registry.OpenKey(root, path, 0, registry.KEY_READ | access)
     except FileNotFoundError:
         return []
     names = []
@@ -192,7 +213,7 @@ def uninstall(*, registry=None, classes: str = CLASSES, targets: Sequence[MenuTa
     root = registry.HKEY_CURRENT_USER
     removed = False
     for target in targets:
-        removed |= _delete_tree(registry, root, f"{classes}\\{target.association}\\shell\\{VERB_KEY}")
+        removed |= _delete_tree(registry, root, f"{classes}\\{verb_path(target)}")
     removed |= _delete_tree(registry, root, f"{classes}\\{STORE_KEY}")
     return removed
 
@@ -212,13 +233,18 @@ def install(*, registry=None, classes: str = CLASSES, interpreter: Optional[str]
             with registry.CreateKeyEx(root, f"{classes}\\{path}", 0, registry.KEY_WRITE) as key:
                 for name, value in values.items():
                     registry.SetValueEx(key, name, 0, registry.REG_SZ, value)
-                for name in set(_read_values(registry, root, f"{classes}\\{path}") or {}) - set(values):
-                    registry.DeleteValue(key, name)
+                wanted = {name.casefold() for name in values}
+                for name in _read_values(registry, root, f"{classes}\\{path}") or {}:
+                    if name.casefold() not in wanted:
+                        registry.DeleteValue(key, name)
         for target in targets:
-            wanted = {action.key for action in target.actions}
+            if len(target.actions) == 1:
+                _delete_tree(registry, root, f"{classes}\\{STORE_KEY}\\{target.name}")
+                continue
+            wanted = {action.key.casefold() for action in target.actions}
             shell = f"{classes}\\{STORE_KEY}\\{target.name}\\shell"
             for extra in _subkeys(registry, root, shell):
-                if extra not in wanted:
+                if extra.casefold() not in wanted:
                     _delete_tree(registry, root, f"{shell}\\{extra}")
     except OSError as exc:
         raise OSError(f"Could not finish writing the menu ({exc}); run install again") from exc
@@ -249,17 +275,22 @@ def status(*, registry=None, classes: str = CLASSES, interpreter: Optional[str] 
         if found is None:
             problems.append(f"Missing: {path}")
             continue
+        found = {name.casefold(): (name, value) for name, value in found.items()}
         for name, value in values.items():
-            if found.get(name) != value:
+            current = found.pop(name.casefold(), (name, None))[1]
+            if current != value:
                 shown = name or "(default)"
-                problems.append(f"Different {shown} in {path}: {found.get(name)!r}, expected {value!r}")
-                used = _command_interpreter(found.get(name) or "") if not name else None
-                if used and not exists(used):
-                    problems.append(f"Interpreter not found: {used}")
+                problems.append(f"Different {shown} in {path}: {current!r}, expected {value!r}")
+                used = _command_interpreter(current or "") if not name else None
+                missing = f"Interpreter not found: {used}"
+                if used and missing not in problems and not exists(used):
+                    problems.append(missing)
+        for name, _ in found.values():
+            problems.append(f"Unexpected value {name or '(default)'} in {path}")
     for target in targets:
-        wanted = {action.key for action in target.actions}
+        wanted = {action.key.casefold() for action in target.actions} if len(target.actions) > 1 else set()
         for extra in _subkeys(registry, root, f"{classes}\\{STORE_KEY}\\{target.name}\\shell"):
-            if extra not in wanted:
+            if extra.casefold() not in wanted:
                 problems.append(f"Unexpected item: {STORE_KEY}\\{target.name}\\shell\\{extra}")
     return problems
 
@@ -267,21 +298,25 @@ def status(*, registry=None, classes: str = CLASSES, interpreter: Optional[str] 
 def legacy_entries(*, registry=None) -> list:
     """Report entries left by older, hand-made menus. Reading never fails."""
     registry = _registry(registry)
+    # A 32-bit Python would otherwise read HKLM\SOFTWARE through WOW6432Node.
+    wow64 = getattr(registry, "KEY_WOW64_64KEY", 0)
     notes = []
     for hive, label in ((registry.HKEY_LOCAL_MACHINE, "HKLM"), (registry.HKEY_CURRENT_USER, "HKCU")):
-        try:
-            found = [path for path in LEGACY_KEYS if _read_values(registry, hive, path) is not None]
-            if label == "HKLM":
-                found.extend(
-                    f"{LEGACY_COMMAND_STORE}\\{name}"
-                    for name in _subkeys(registry, hive, LEGACY_COMMAND_STORE)
-                    if name.startswith("Cereja.")
-                )
-        except OSError as exc:
-            notes.append(f"Could not check old menu entries in {label}: {exc}")
-            continue
         hint = "remove as administrator" if label == "HKLM" else "remove it"
-        notes.extend(f"Old hand-made menu entry ({hint}): {label}\\{path}" for path in found)
+        checks = [(path, False) for path in LEGACY_KEYS]
+        if label == "HKLM":
+            checks.append((LEGACY_COMMAND_STORE, True))
+        for path, store in checks:
+            try:
+                if store:
+                    found = [f"{path}\\{name}" for name in _subkeys(registry, hive, path, wow64)
+                             if name.startswith("Cereja.")]
+                else:
+                    found = [path] if _read_values(registry, hive, path, wow64) is not None else []
+            except OSError as exc:
+                notes.append(f"Could not check {label}\\{path}: {exc}")
+                continue
+            notes.extend(f"Old hand-made menu entry ({hint}): {label}\\{item}" for item in found)
     return notes
 
 
@@ -293,7 +328,11 @@ def run(argv: Optional[Sequence[str]] = None, *, prompt=input) -> int:
     try:
         code = main(args)
     except SystemExit as exc:
-        code = 0 if exc.code is None else exc.code if isinstance(exc.code, int) else 1
+        if exc.code is None or isinstance(exc.code, int):
+            code = exc.code or 0
+        else:
+            print(exc.code, file=sys.stderr)
+            code = 1
     except KeyboardInterrupt:
         print("Cancelled.", file=sys.stderr)
         code = 130
