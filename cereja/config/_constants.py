@@ -36,7 +36,12 @@ NUMBER_WORDS = {
             'cem':        100, 'cento': 100, 'duzentos': 200, 'trezentos': 300, 'quatrocentos': 400,
             'quinhentos': 500,
             'seiscentos': 600, 'setecentos': 700, 'oitocentos': 800, 'novecentos': 900,
-            'mil':        1000, 'milhão': 1000000, 'bilhão': 1000000000, 'trilhão': 1000000000000
+            'mil':        1000, 'milhão': 1000000, 'bilhão': 1000000000, 'trilhão': 1000000000000,
+            # Other spellings. The first word of each value is the one used to write it.
+            'quatorze':   14, 'duas': 2, 'duzentas': 200, 'trezentas': 300, 'quatrocentas': 400,
+            'quinhentas': 500,
+            'seiscentas': 600, 'setecentas': 700, 'oitocentas': 800, 'novecentas': 900,
+            'milhões':    1000000, 'bilhões': 1000000000, 'trilhões': 1000000000000
         },
     'en':
         {
