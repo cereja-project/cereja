@@ -21,6 +21,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
+from decimal import Decimal
 import re
 from typing import AnyStr, Sequence, Union, List, Tuple
 from unicodedata import normalize as _normalize
@@ -33,6 +34,7 @@ from ..config import (
     STOP_WORDS,
     NUMBER_WORDS
 )
+from ._spelled_numbers import spell_numbers, spelled_value
 
 _NORMALIZE_VALUES = "".join(PUNCTUATION)
 
@@ -53,6 +55,34 @@ def split_by_punct(text: str, punct: str = '.!?') -> list:
     return texts
 
 
+def convert_number_to_spelled(text: Union[str, int, float, Decimal], lang: str = 'pt') -> str:
+    """
+    Write the numbers of a text in full, as they are said in Brazilian Portuguese.
+
+    It covers whole numbers, decimals, money (R$, US$ and €), percentages, times, dates, ordinals, ranges, small
+    fractions, phone numbers and codes. The number follows the gender of the noun that it counts, which is
+    guessed by the end of the word. Text inside square brackets, such as the tag "[laughter]", is not changed.
+
+    >>> convert_number_to_spelled('Custa R$ 2.345,50.')
+    'Custa dois mil trezentos e quarenta e cinco reais e cinquenta centavos.'
+    >>> convert_number_to_spelled('Às 14h30 de 25/12/2026')
+    'Às catorze horas e trinta de vinte e cinco de dezembro de dois mil e vinte e seis'
+    >>> convert_number_to_spelled(-7.5)
+    'menos sete vírgula cinco'
+
+    :param text: any text, or a number
+    :param lang: only "pt" is supported
+    :return: the text without digits, except the ones inside a word (MP3) or square brackets
+    """
+    if lang.lower() != 'pt':
+        raise ValueError("Unsupported language")
+    if isinstance(text, (int, float, Decimal)):
+        text = format(Decimal(str(text)), 'f').replace('.', ',')
+    if not isinstance(text, str):
+        raise TypeError(f"{type(text)} is not acceptable. Only str, int, float and Decimal types.")
+    return spell_numbers(text)
+
+
 def convert_spelled_to_number(text, lang='pt'):
     words = NUMBER_WORDS.get(lang.lower())
     if words is None:
@@ -64,17 +94,20 @@ def convert_spelled_to_number(text, lang='pt'):
 
     parts = text.split()
     result = []
-    sum_values = []
-    for n, word in enumerate(parts, start=1):
+    values = []
+    for word in parts:
         if word in words:
-            sum_values.append(words[word])
-            if n == len(parts):
-                result.append(str(sum(sum_values)))
+            values.append(words[word])
             continue
-        if len(sum_values):
-            result.append(str(sum(sum_values)))
-            sum_values = []
+        if values and word == 'uma':  # alone it is usually an article, as in "uma casa"
+            values.append(1)
+            continue
+        if values:
+            result.append(str(spelled_value(values)))
+            values = []
         result.append(word)
+    if values:
+        result.append(str(spelled_value(values)))
     return ' '.join(result)
 
 

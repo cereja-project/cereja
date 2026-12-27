@@ -5,5 +5,5 @@ public version formatter produces the same PEP 440 value. Release metadata must
 not depend on a runtime Git subprocess or on an installed distribution.
 """
 
-VERSION = "2.8.1.final.0"
-__version__ = "2.8.1"
+VERSION = "2.9.0.final.0"
+__version__ = "2.9.0"
