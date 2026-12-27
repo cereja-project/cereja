@@ -44,6 +44,24 @@ preprocessor = cj.Preprocessor(
 print(preprocessor.preprocess("Oi tudo bem?"))
 ```
 
+### Numbers in Words
+
+`convert_number_to_spelled` writes the numbers of a Brazilian Portuguese text in full, which is useful before speech
+synthesis. Text inside square brackets, such as the tag `[laughter]`, is not changed.
+
+```python
+import cereja as cj
+
+cj.preprocess.convert_number_to_spelled("Custa R$ 2.345,50.")
+# 'Custa dois mil trezentos e quarenta e cinco reais e cinquenta centavos.'
+
+cj.preprocess.convert_spelled_to_number("dois mil trezentos e quarenta e cinco")
+# '2345'
+```
+
+The number follows the gender of the noun that it counts ("duas pessoas", "dois dias"). The gender is guessed from the
+end of the word, so an unusual noun can come out wrong.
+
 ## Tokenizer
 
 ```python
