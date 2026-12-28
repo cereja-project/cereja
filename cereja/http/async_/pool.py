@@ -70,14 +70,15 @@ class AsyncConnectionPool:
             self._condition.notify()
 
     async def discard(self, connection):
-        connection.writer.close()
+        # Return the slot first: waiting for the close can fail or be cancelled.
+        async with self._condition:
+            self._total -= 1
+            connection.writer.close()
+            self._condition.notify()
         try:
             await connection.writer.wait_closed()
         except (ConnectionError, OSError):
             pass
-        async with self._condition:
-            self._total -= 1
-            self._condition.notify()
 
     async def close(self):
         async with self._condition:
