@@ -69,15 +69,20 @@ class AsyncConnectionPool:
                 self._idle.setdefault(key, []).append(connection)
             self._condition.notify()
 
+    async def _release_slot(self):
+        async with self._condition:
+            self._total -= 1
+            self._condition.notify()
+
     async def discard(self, connection):
         connection.writer.close()
         try:
             await connection.writer.wait_closed()
         except (ConnectionError, OSError):
             pass
-        async with self._condition:
-            self._total -= 1
-            self._condition.notify()
+        finally:
+            # Shield so a cancelled discard still returns the pool slot.
+            await asyncio.shield(self._release_slot())
 
     async def close(self):
         async with self._condition:
